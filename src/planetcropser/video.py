@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+from typing import Literal
 
 import cv2
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Disk, detect_disk, fill_missing_disks, is_fully_inside_frame
-from .processing import _crop_array, _log_warning, _smooth
+from .detection import Disk, detect_file_frames, fill_missing_disks
+from .processing import _crop_array, _smooth
 from .ser import SerHeader, create_ser_header
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ def crop_video_file(
     margin: float = 1.0,
     min_radius: int = 2,
     max_radius: int | None = None,
+    strategy: Literal["bright", "circle"] = "bright",
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -72,57 +74,45 @@ def crop_video_file(
         estimated_frame_count = None
     if not math.isfinite(fps) or fps <= 0:
         fps = 25.0
-    disks: list[Disk | None] = []
-    previous = None
-    input_header: SerHeader | None = None
-    frame_count = 0
     try:
-        with tqdm(
-            total=estimated_frame_count,
-            desc="Detecting target",
-            unit="frame",
-        ) as progress:
+        ok, first_frame = capture.read()
+        if not ok:
+            raise ValueError("Video contains no decodable frames")
+        width, height, color_id = _frame_layout(first_frame)
+        input_header = create_ser_header(width, height, 1, color_id)
+    finally:
+        capture.release()
+
+    def frame_factory():
+        frame_capture = _capture(source_path)
+        try:
             while True:
-                ok, frame = capture.read()
+                ok, frame = frame_capture.read()
                 if not ok:
                     break
-                width, height, color_id = _frame_layout(frame)
-                if input_header is None:
-                    input_header = create_ser_header(width, height, 1, color_id)
-                elif (width, height, color_id) != (
+                current_width, current_height, current_color_id = _frame_layout(frame)
+                if (current_width, current_height, current_color_id) != (
                     input_header.width,
                     input_header.height,
                     input_header.color_id,
                 ):
                     raise ValueError("Video frame dimensions or color format changed during decoding")
-                frame_count += 1
+                yield frame.tobytes()
+        finally:
+            frame_capture.release()
 
-                found = detect_disk(frame.tobytes(), input_header, previous, min_radius, max_radius)
-                clipped = found is not None and not is_fully_inside_frame(found, width, height)
-                if clipped:
-                    _log_warning(
-                        logger,
-                        "Dropping video frame %d: planet or rings are clipped by the frame edge",
-                        frame_count,
-                    )
-                    found = None
-                disks.append(found)
-                if found is not None:
-                    previous = found
-                elif not clipped:
-                    _log_warning(
-                        logger,
-                        "Dropping video frame %d: target was not recognized",
-                        frame_count,
-                    )
-                progress.update(1)
-            progress.total = frame_count
-            progress.refresh()
-    finally:
-        capture.release()
+    disks, clipped_frames, strategy = detect_file_frames(
+        frame_factory,
+        input_header,
+        frame_count=estimated_frame_count,
+        min_radius=min_radius,
+        max_radius=max_radius,
+        strategy=strategy,
+        frame_label="video",
+    )
+    logger.info("Using %s strategy for %s", strategy, source_path.name)
+    frame_count = len(disks)
 
-    if input_header is None:
-        raise ValueError("Video contains no decodable frames")
     tracked = _smooth(fill_missing_disks(disks))
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
     output_frame_count = len(retained_indices)

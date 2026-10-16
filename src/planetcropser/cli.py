@@ -26,6 +26,12 @@ def main() -> int:
     parser.add_argument("--margin", type=float, default=1.0, help="crop margin as a fraction of radius")
     parser.add_argument("--min-radius", type=_radius, default=2)
     parser.add_argument("--max-radius", type=_radius)
+    parser.add_argument(
+        "--strategy",
+        choices=("bright", "circle"),
+        default="bright",
+        help="detector to use for the entire file (default: bright)",
+    )
     args = parser.parse_args()
     output = args.output or str(
         Path(args.input).with_name(f"{Path(args.input).stem}_cropped.ser")
@@ -40,6 +46,7 @@ def main() -> int:
             margin=args.margin,
             min_radius=args.min_radius,
             max_radius=args.max_radius,
+            strategy=args.strategy,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

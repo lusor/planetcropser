@@ -3,7 +3,7 @@ import struct
 import cv2
 import numpy as np
 
-import planetcropser.processing as processing
+import planetcropser.detection as detection
 from planetcropser.detection import Disk
 from planetcropser.processing import crop_ser_file
 from planetcropser.ser import HEADER_SIZE, parse_header
@@ -27,7 +27,7 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     original_header = _write_ser(source, frames, 4, 4, timestamps)
 
     detections = iter([Disk(2, 2, 1)])
-    monkeypatch.setattr(processing, "detect_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
     dimensions = crop_ser_file(source, output, margin=0)
 
@@ -47,7 +47,7 @@ def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     frame = np.arange(1600, dtype=np.uint8).reshape(40, 40)
     _write_ser(source, [frame], 40, 40)
     detections = iter([Disk(7, 20, 5)])
-    monkeypatch.setattr(processing, "detect_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
     crop_ser_file(source, output)
 
@@ -70,7 +70,7 @@ def test_crop_preserves_big_endian_16_bit_samples(tmp_path, monkeypatch):
     source.write_bytes(bytes(header) + frame.tobytes())
 
     detections = iter([Disk(2, 2, 1)])
-    monkeypatch.setattr(processing, "detect_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
     crop_ser_file(source, output, margin=0)
 
@@ -104,10 +104,15 @@ def test_ser_drops_unrecognized_frame_and_keeps_matching_timestamps(tmp_path, ca
 def test_ser_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monkeypatch):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"
-    frames = [np.zeros((160, 160), dtype=np.uint8) for _ in range(3)]
+    frames = [np.full((160, 160), value, dtype=np.uint8) for value in (1, 2, 3)]
     _write_ser(source, frames, 160, 160)
     detections = iter([Disk(80, 80, 30), Disk(20, 80, 30), Disk(80, 80, 30)])
-    monkeypatch.setattr(processing, "detect_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(
+        detection,
+        "detect_disk",
+        lambda frame, *args, **kwargs: Disk(80, 80, 30) if frame != frames[1].tobytes() else Disk(20, 80, 30),
+    )
 
     crop_ser_file(source, output, margin=0)
 

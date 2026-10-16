@@ -7,19 +7,15 @@ import logging
 import os
 from pathlib import Path
 import tempfile
+from typing import Literal
 
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Disk, detect_disk, fill_missing_disks, is_fully_inside_frame
+from .detection import Disk, detect_file_frames, fill_missing_disks
 from .ser import HEADER_SIZE, SerHeader, decode_frame, encode_header, iter_frame_bytes, parse_header
 
 logger = logging.getLogger(__name__)
-
-
-def _log_warning(target_logger: logging.Logger, message: str, *args: object) -> None:
-    with tqdm.external_write_mode():
-        target_logger.warning(message, *args)
 
 
 def _crop(frame: bytes, header: SerHeader, center: Disk, size: int) -> bytes:
@@ -81,6 +77,7 @@ def crop_ser_file(
     margin: float = 1.0,
     min_radius: int = 2,
     max_radius: int | None = None,
+    strategy: Literal["bright", "circle"] = "bright",
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -93,35 +90,20 @@ def crop_ser_file(
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
-        disks: list[Disk | None] = []
-        previous = None
-        detection_frames = tqdm(
-            iter_frame_bytes(input_file, header),
-            total=header.frame_count,
-            desc="Detecting target",
-            unit="frame",
+        def frame_factory():
+            input_file.seek(HEADER_SIZE)
+            yield from iter_frame_bytes(input_file, header)
+
+        disks, clipped_frames, strategy = detect_file_frames(
+            frame_factory,
+            header,
+            frame_count=header.frame_count,
+            min_radius=min_radius,
+            max_radius=max_radius,
+            strategy=strategy,
+            frame_label="SER",
         )
-        for frame_index, frame in enumerate(detection_frames):
-            found = detect_disk(frame, header, previous, min_radius, max_radius)
-            clipped = found is not None and not is_fully_inside_frame(
-                found, header.width, header.height
-            )
-            if clipped:
-                _log_warning(
-                    logger,
-                    "Dropping SER frame %d: planet or rings are clipped by the frame edge",
-                    frame_index + 1,
-                )
-                found = None
-            disks.append(found)
-            if found is not None:
-                previous = found
-            elif not clipped:
-                _log_warning(
-                    logger,
-                    "Dropping SER frame %d: target was not recognized",
-                    frame_index + 1,
-                )
+        logger.info("Using %s strategy for %s", strategy, source_path.name)
         trailing = input_file.read()
         tracked = _smooth(fill_missing_disks(disks))
 

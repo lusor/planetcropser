@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+import logging
+from typing import Literal
 
 import cv2
 import numpy as np
+import logging
+from tqdm import tqdm
 
 from .ser import SerHeader, decode_frame
+
+logger = logging.getLogger(__name__)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -161,6 +170,147 @@ def detect_disk(
         ):
             return solid
     return circle
+
+
+def detect_bright_disk(
+    frame: bytes,
+    header: SerHeader,
+    previous: Disk | None = None,
+    min_radius: int = 2,
+    max_radius: int | None = None,
+) -> Disk | None:
+    """Detect the brightest round region using native-resolution pixels."""
+    gray = _gray(frame, header)
+    _, thresholded = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    mask = thresholded.astype(np.uint8, copy=False)
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(mask)
+    if count <= 1:
+        return None
+
+    areas = stats[1:, cv2.CC_STAT_AREA].astype(np.float64)
+    brightness_sums = np.bincount(labels.ravel(), weights=gray.ravel(), minlength=count)[1:]
+    means = brightness_sums / np.maximum(areas, 1)
+    radii = np.sqrt(areas / np.pi)
+    valid = radii >= min_radius
+    if max_radius is not None:
+        valid &= radii <= max_radius
+    if previous is not None:
+        valid &= (radii >= previous.radius * 0.5) & (radii <= previous.radius * 2.0)
+    if not np.any(valid):
+        return None
+
+    valid_labels = np.flatnonzero(valid) + 1
+    largest_radius = float(radii[valid].max())
+    valid_labels = [
+        int(label)
+        for label in valid_labels
+        if radii[label - 1] >= max(min_radius, largest_radius * 0.5)
+    ]
+    if not valid_labels:
+        return None
+    if previous is None:
+        label = max(valid_labels, key=lambda item: (means[item - 1], areas[item - 1]))
+    else:
+        brightest = max(means[item - 1] for item in valid_labels)
+        near_brightest = [
+            item for item in valid_labels if means[item - 1] >= brightest - max(2.0, brightest * 0.02)
+        ]
+        label = min(
+            near_brightest,
+            key=lambda item: (
+                (centers[item, 0] - previous.x) ** 2 + (centers[item, 1] - previous.y) ** 2
+            ) ** 0.5,
+        )
+
+    x = int(stats[label, cv2.CC_STAT_LEFT])
+    y = int(stats[label, cv2.CC_STAT_TOP])
+    width = int(stats[label, cv2.CC_STAT_WIDTH])
+    height = int(stats[label, cv2.CC_STAT_HEIGHT])
+    component = (labels[y : y + height, x : x + width] == label).astype(np.uint8)
+    contours, _ = cv2.findContours(component, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea)
+    perimeter = cv2.arcLength(contour, True)
+    circularity = 4.0 * np.pi * cv2.contourArea(contour) / max(perimeter * perimeter, 1.0)
+    if circularity < 0.2 or max(width, height) / max(1, min(width, height)) > 1.8:
+        return None
+    (center_x, center_y), radius = cv2.minEnclosingCircle(contour)
+    center_x += x
+    center_y += y
+    if radius < min_radius or (max_radius is not None and radius > max_radius):
+        return None
+    fitted = Disk(
+        float(center_x),
+        float(center_y),
+        float(radius),
+        clipped=x == 0 or y == 0 or x + width >= header.width or y + height >= header.height,
+    )
+    if previous is not None and not _radius_matches_track(fitted, previous):
+        return None
+    return fitted
+
+
+def detect_file_frames(
+    frame_factory: Callable[[], Iterable[bytes]],
+    header: SerHeader,
+    *,
+    frame_count: int | None,
+    min_radius: int,
+    max_radius: int | None,
+    strategy: Literal["bright", "circle"] = "bright",
+    frame_label: str = "",
+    progress_label: str = "Detecting target",
+) -> tuple[list[Disk | None], list[bool], str]:
+    """Detect one file with a single explicitly selected strategy."""
+    strategies = {
+        "bright": ("bright regions", detect_bright_disk),
+        "circle": ("circle search", detect_disk),
+    }
+    try:
+        strategy_name, detector = strategies[strategy]
+    except KeyError as exc:
+        raise ValueError(f"Unknown detection strategy: {strategy}") from exc
+
+    disks: list[Disk | None] = []
+    clipped_frames: list[bool] = []
+    previous = None
+    frame_source = frame_factory()
+    try:
+        with tqdm(
+            frame_source,
+            total=frame_count,
+            desc=f"{progress_label} ({strategy_name})",
+            unit="frame",
+        ) as frames:
+            for frame_index, frame in enumerate(frames, start=1):
+                found = detector(frame, header, previous, min_radius, max_radius)
+                clipped = found is not None and not is_fully_inside_frame(
+                    found, header.width, header.height
+                )
+                if clipped:
+                    with tqdm.external_write_mode():
+                        logger.warning(
+                            "Dropping %sframe %d: planet or rings are clipped by the frame edge",
+                            f"{frame_label} " if frame_label else "",
+                            frame_index,
+                        )
+                elif found is None:
+                    with tqdm.external_write_mode():
+                        logger.warning(
+                            "Dropping %sframe %d: target was not recognized",
+                            f"{frame_label} " if frame_label else "",
+                            frame_index,
+                        )
+                disks.append(None if clipped else found)
+                clipped_frames.append(clipped)
+                if found is not None and not clipped:
+                    previous = found
+    finally:
+        close = getattr(frame_source, "close", None)
+        if close is not None:
+            close()
+    return disks, clipped_frames, strategy_name
 
 
 def fill_missing_disks(disks: list[Disk | None]) -> list[Disk]:

@@ -3,15 +3,29 @@ import struct
 import cv2
 import numpy as np
 
-from planetcropser.detection import Disk, detect_disk, is_fully_inside_frame
+import planetcropser.detection as detection
+from planetcropser.detection import (
+    Disk,
+    detect_bright_disk,
+    detect_disk,
+    detect_file_frames,
+    is_fully_inside_frame,
+)
 from planetcropser.processing import _smooth, crop_ser_file
 from planetcropser.ser import HEADER_SIZE, parse_header
 
 
-def _header(width, height):
+def _header(width, height, pixel_depth=8):
     raw = bytearray(HEADER_SIZE)
     raw[:14] = b"LUCAM-RECORDER"
-    for offset, value in ((18, 0), (22, 1), (26, width), (30, height), (34, 8), (38, 1)):
+    for offset, value in (
+        (18, 0),
+        (22, 1),
+        (26, width),
+        (30, height),
+        (34, pixel_depth),
+        (38, 1),
+    ):
         struct.pack_into("<I", raw, offset, value)
     return parse_header(bytes(raw))
 
@@ -64,6 +78,67 @@ def test_detects_disk_from_a_crescent_arc():
     assert abs(disk.x - center[0]) < 6
     assert abs(disk.y - center[1]) < 6
     assert abs(disk.radius - 38) < 7
+
+
+def test_bright_region_strategy_fits_eclipsed_sun_limb():
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    center = (79, 81)
+    cv2.circle(frame, center, 38, 230, -1)
+    cv2.circle(frame, (101, 81), 23, 0, -1)
+
+    disk = detect_bright_disk(frame.tobytes(), _header(160, 160))
+
+    assert disk is not None
+    assert abs(disk.x - center[0]) < 6
+    assert abs(disk.y - center[1]) < 6
+    assert abs(disk.radius - 38) < 7
+
+
+def test_bright_strategy_accepts_16_bit_ser_frames():
+    frame = np.zeros((120, 120), dtype=np.uint16)
+    cv2.circle(frame, (60, 60), 28, 60000, -1)
+    cv2.circle(frame, (76, 60), 15, 0, -1)
+
+    disk = detect_bright_disk(frame.tobytes(), _header(120, 120, pixel_depth=16))
+
+    assert disk is not None
+    assert abs(disk.x - 60) < 5
+    assert abs(disk.y - 60) < 5
+    assert abs(disk.radius - 28) < 6
+
+
+def test_selected_strategy_is_used_for_entire_file_without_fallback(monkeypatch):
+    factory_calls = []
+
+    def frame_factory():
+        factory_calls.append(True)
+        yield from (b"frame-1", b"frame-2", b"frame-3")
+
+    def bright_detector(frame, header, previous, min_radius, max_radius):
+        if frame == b"frame-2":
+            return None
+        return Disk(20, 20, 10)
+
+    def circle_detector(*args, **kwargs):
+        raise AssertionError("circle strategy must not run when bright is selected")
+
+    monkeypatch.setattr(detection, "detect_bright_disk", bright_detector)
+    monkeypatch.setattr(detection, "detect_disk", circle_detector)
+
+    disks, clipped, strategy = detect_file_frames(
+        frame_factory,
+        _header(100, 100),
+        frame_count=3,
+        min_radius=2,
+        max_radius=None,
+        strategy="bright",
+    )
+
+    assert len(factory_calls) == 1
+    assert strategy == "bright regions"
+    assert len(disks) == 3
+    assert [disk.x if disk else None for disk in disks] == [20, None, 20]
+    assert clipped == [False, False, False]
 
 
 def test_initial_detection_prefers_bright_sun_over_larger_dark_occultor(monkeypatch):
@@ -144,7 +219,7 @@ def test_saturn_crop_includes_ring_system_and_centers_globe(tmp_path):
     output = tmp_path / "saturn-crop.ser"
     source.write_bytes(_header(240, 160).raw + frame.tobytes())
 
-    dimensions = crop_ser_file(source, output)
+    dimensions = crop_ser_file(source, output, strategy="circle")
 
     result = output.read_bytes()
     output_header = parse_header(result[:HEADER_SIZE])

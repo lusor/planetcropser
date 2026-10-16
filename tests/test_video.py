@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-import planetcropser.video as video
+import planetcropser.detection as detection
 from planetcropser.detection import Disk
 from planetcropser.ser import HEADER_SIZE, parse_header
 from planetcropser.video import crop_video_file
@@ -32,7 +32,7 @@ def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
     if not readable:
         pytest.skip(f"OpenCV cannot decode {suffix} in this environment")
 
-    dimensions = crop_video_file(source, output)
+    dimensions = crop_video_file(source, output, strategy="circle")
 
     result = output.read_bytes()
     header = parse_header(result[:HEADER_SIZE])
@@ -62,9 +62,10 @@ def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, mon
         writer.write(np.zeros((80, 80, 3), dtype=np.uint8))
     writer.release()
     detections = iter([Disk(40, 40, 10), Disk(5, 40, 10), Disk(40, 40, 10)])
-    monkeypatch.setattr(video, "detect_disk", lambda *args, **kwargs: next(detections))
+    monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: None)
+    monkeypatch.setattr(detection, "detect_disk", lambda *args, **kwargs: next(detections))
 
-    crop_video_file(source, output, margin=0)
+    crop_video_file(source, output, margin=0, strategy="circle")
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
