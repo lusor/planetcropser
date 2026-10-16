@@ -1,0 +1,131 @@
+"""Minimal SER container parsing with byte-preserving metadata handling."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import struct
+from typing import BinaryIO, Iterator
+
+import numpy as np
+
+HEADER_SIZE = 178
+_WIDTH_OFFSET = 26
+_HEIGHT_OFFSET = 30
+_FRAME_COUNT_OFFSET = 38
+_COLOR_CHANNELS = {0: 1, 8: 1, 9: 1, 10: 1, 11: 1, 100: 3, 101: 3}
+
+
+@dataclass(frozen=True)
+class SerHeader:
+    raw: bytes
+    color_id: int
+    little_endian: int
+    width: int
+    height: int
+    pixel_depth: int
+    frame_count: int
+
+    @property
+    def channels(self) -> int:
+        try:
+            return _COLOR_CHANNELS[self.color_id]
+        except KeyError as exc:
+            raise ValueError(f"Unsupported SER color ID: {self.color_id}") from exc
+
+    @property
+    def bytes_per_sample(self) -> int:
+        if not 1 <= self.pixel_depth <= 16:
+            raise ValueError(f"Unsupported SER pixel depth: {self.pixel_depth}")
+        return 1 if self.pixel_depth <= 8 else 2
+
+    @property
+    def frame_size(self) -> int:
+        return self.width * self.height * self.channels * self.bytes_per_sample
+
+
+def parse_header(raw: bytes) -> SerHeader:
+    if len(raw) != HEADER_SIZE:
+        raise ValueError(f"SER header must be {HEADER_SIZE} bytes, got {len(raw)}")
+    read_u32 = lambda offset: struct.unpack_from("<I", raw, offset)[0]
+    header = SerHeader(
+        raw=raw,
+        color_id=read_u32(18),
+        little_endian=read_u32(22),
+        width=read_u32(_WIDTH_OFFSET),
+        height=read_u32(_HEIGHT_OFFSET),
+        pixel_depth=read_u32(34),
+        frame_count=read_u32(_FRAME_COUNT_OFFSET),
+    )
+    if not header.width or not header.height or not header.frame_count:
+        raise ValueError("SER dimensions and frame count must be positive")
+    if header.little_endian not in (0, 1):
+        raise ValueError(f"Invalid SER byte-order flag: {header.little_endian}")
+    _ = header.channels
+    _ = header.bytes_per_sample
+    return header
+
+
+def iter_frame_bytes(stream: BinaryIO, header: SerHeader) -> Iterator[bytes]:
+    for index in range(header.frame_count):
+        frame = stream.read(header.frame_size)
+        if len(frame) != header.frame_size:
+            raise ValueError(f"SER frame {index} is truncated")
+        yield frame
+
+
+def decode_frame(frame: bytes, header: SerHeader) -> np.ndarray:
+    if len(frame) != header.frame_size:
+        raise ValueError("Frame byte count does not match SER header")
+    if header.bytes_per_sample == 1:
+        dtype = np.dtype("u1")
+    else:
+        dtype = np.dtype("<u2" if header.little_endian else ">u2")
+    shape = (header.height, header.width)
+    if header.channels == 3:
+        shape += (3,)
+    return np.frombuffer(frame, dtype=dtype).reshape(shape)
+
+
+def encode_header(
+    header: SerHeader,
+    width: int,
+    height: int,
+    frame_count: int | None = None,
+) -> bytes:
+    raw = bytearray(header.raw)
+    struct.pack_into("<I", raw, _WIDTH_OFFSET, width)
+    struct.pack_into("<I", raw, _HEIGHT_OFFSET, height)
+    if frame_count is not None:
+        struct.pack_into("<I", raw, _FRAME_COUNT_OFFSET, frame_count)
+    return bytes(raw)
+
+
+def create_ser_header(
+    width: int,
+    height: int,
+    frame_count: int,
+    color_id: int,
+    pixel_depth: int = 8,
+) -> SerHeader:
+    raw = bytearray(HEADER_SIZE)
+    raw[:14] = b"LUCAM-RECORDER"
+    struct.pack_into(
+        "<7I",
+        raw,
+        14,
+        0,
+        color_id,
+        1,
+        width,
+        height,
+        pixel_depth,
+        frame_count,
+    )
+    now = datetime.now(timezone.utc)
+    epoch = datetime(1, 1, 1, tzinfo=timezone.utc)
+    delta = now - epoch
+    ticks = (delta.days * 86400 + delta.seconds) * 10_000_000 + delta.microseconds * 10
+    struct.pack_into("<Q", raw, 162, ticks)
+    struct.pack_into("<Q", raw, 170, ticks)
+    return parse_header(bytes(raw))

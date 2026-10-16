@@ -1,0 +1,71 @@
+import struct
+
+import cv2
+import numpy as np
+import pytest
+
+import planetcropser.video as video
+from planetcropser.detection import Disk
+from planetcropser.ser import HEADER_SIZE, parse_header
+from planetcropser.video import crop_video_file
+
+
+@pytest.mark.parametrize(("suffix", "codec"), [(".avi", "MJPG"), (".mp4", "mp4v")])
+def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
+    tmp_path, suffix, codec, caplog
+):
+    source = tmp_path / f"saturn{suffix}"
+    output = tmp_path / "saturn-cropped.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*codec), 10, (240, 160))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for frame_index in range(3):
+        frame = np.zeros((160, 240, 3), dtype=np.uint8)
+        if frame_index != 1:
+            cv2.ellipse(frame, (120, 80), (58, 20), 0, 0, 360, (150, 150, 150), 4)
+            cv2.circle(frame, (120, 80), 18, (230, 230, 230), -1)
+        writer.write(frame)
+    writer.release()
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip(f"OpenCV cannot decode {suffix} in this environment")
+
+    dimensions = crop_video_file(source, output)
+
+    result = output.read_bytes()
+    header = parse_header(result[:HEADER_SIZE])
+    frame_size = header.frame_size
+    timestamps_offset = HEADER_SIZE + frame_size * header.frame_count
+    timestamps = struct.unpack_from("<2Q", result, timestamps_offset)
+    first_frame = np.frombuffer(
+        result[HEADER_SIZE:HEADER_SIZE + frame_size], dtype=np.uint8
+    ).reshape(dimensions + (3,))
+    crop_center = dimensions[0] // 2
+    assert dimensions[0] >= 232
+    assert (header.width, header.height, header.frame_count) == (*dimensions, 2)
+    assert (header.color_id, header.pixel_depth, header.little_endian) == (101, 8, 1)
+    assert int(first_frame[crop_center, crop_center].mean()) > 200
+    assert timestamps[0] > 0
+    assert timestamps[1] - timestamps[0] == 2_000_000
+    assert "Dropping video frame 2" in caplog.text
+
+
+def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monkeypatch):
+    source = tmp_path / "clipped.avi"
+    output = tmp_path / "clipped.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (80, 80))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for _ in range(3):
+        writer.write(np.zeros((80, 80, 3), dtype=np.uint8))
+    writer.release()
+    detections = iter([Disk(40, 40, 10), Disk(5, 40, 10), Disk(40, 40, 10)])
+    monkeypatch.setattr(video, "detect_disk", lambda *args, **kwargs: next(detections))
+
+    crop_video_file(source, output, margin=0)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert output_header.frame_count == 2
+    assert "Dropping video frame 2: planet or rings are clipped" in caplog.text
