@@ -11,6 +11,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
         captured["input"] = input_path
         captured["output"] = output_path
         captured["strategy"] = kwargs["strategy"]
+        captured["margin"] = kwargs["margin"]
         return 100, 100
 
     monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
@@ -20,6 +21,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     assert captured["input"] == str(source)
     assert captured["output"] == str(tmp_path / "saturn.raw_cropped.ser")
     assert captured["strategy"] == "bright"
+    assert captured["margin"] == 0.5
 
 
 def test_explicit_output_name_is_kept(monkeypatch, tmp_path):

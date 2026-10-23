@@ -32,7 +32,7 @@ def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
     if not readable:
         pytest.skip(f"OpenCV cannot decode {suffix} in this environment")
 
-    dimensions = crop_video_file(source, output, strategy="circle")
+    dimensions = crop_video_file(source, output, strategy="circle", margin=1.0)
 
     result = output.read_bytes()
     header = parse_header(result[:HEADER_SIZE])

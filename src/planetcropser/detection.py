@@ -9,12 +9,9 @@ from typing import Literal
 
 import cv2
 import numpy as np
-import logging
 from tqdm import tqdm
 
 from .ser import SerHeader, decode_frame
-
-logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +102,69 @@ def _radius_matches_track(disk: Disk, previous: Disk) -> bool:
     return previous.radius * 0.5 <= disk.radius <= previous.radius * 2.0
 
 
+def _detect_ringed_bright_component(
+    normalized: np.ndarray,
+    header: SerHeader,
+    min_radius: int,
+    max_radius: int | None,
+    previous: Disk | None,
+) -> Disk | None:
+    otsu, _ = cv2.threshold(normalized, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    border_width = max(1, round(min(header.width, header.height) * 0.02))
+    border = np.concatenate(
+        (
+            normalized[:border_width].ravel(),
+            normalized[-border_width:].ravel(),
+            normalized[:, :border_width].ravel(),
+            normalized[:, -border_width:].ravel(),
+        )
+    )
+    threshold_offset = 40 if np.percentile(border, 99) > 20 else 0
+    threshold = min(255, otsu + threshold_offset)
+    bright = normalized >= threshold
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(bright.astype(np.uint8))
+    if count <= 1:
+        return None
+
+    label = int(np.argmax(stats[1:, cv2.CC_STAT_AREA])) + 1
+    left, top, width, height = stats[label, :4]
+    short_side = min(header.width, header.height)
+    if (
+        min(width, height) < max(2 * min_radius, short_side * 0.15)
+        or max(width, height) / min(width, height) < 1.05
+    ):
+        return None
+    center_x, center_y = centers[label]
+    separation = (
+        np.hypot(center_x - previous.x, center_y - previous.y)
+        if previous is not None
+        else None
+    )
+    continues_previous_ring = (
+        previous is not None
+        and previous.extent is not None
+        and separation is not None
+        and separation <= previous.radius
+    )
+    if previous is not None and separation is not None and separation <= previous.radius:
+        center_x = previous.x * 0.75 + center_x * 0.25
+        center_y = previous.y * 0.75 + center_y * 0.25
+    ys, xs = np.nonzero(labels == label)
+    if not len(xs):
+        return None
+    radial_distance = np.hypot(xs - center_x, ys - center_y)
+    extent = float(np.percentile(radial_distance, 99))
+
+    radius = float(min(width, height) * 0.375)
+    if extent < radius * 1.8 and not continues_previous_ring:
+        return None
+    if radius < min_radius or (max_radius is not None and radius > max_radius):
+        return None
+
+    clipped = left == 0 or top == 0 or left + width >= header.width or top + height >= header.height
+    return Disk(float(center_x), float(center_y), radius, extent, bool(clipped))
+
+
 def detect_disk(
     frame: bytes,
     header: SerHeader,
@@ -179,9 +239,24 @@ def detect_bright_disk(
     min_radius: int = 2,
     max_radius: int | None = None,
 ) -> Disk | None:
-    """Detect the brightest round region using native-resolution pixels."""
+    """Detect a bright disk or ringed target without resizing the frame."""
     gray = _gray(frame, header)
-    _, thresholded = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    low, high = np.percentile(gray, (1, 99.8))
+    if high <= low:
+        return None
+    normalized = np.clip(
+        (gray.astype(np.float32) - low) * (255.0 / (high - low)), 0, 255
+    ).astype(np.uint8)
+    detection_gray = cv2.GaussianBlur(normalized, (0, 0), 2.0)
+    ringed = _detect_ringed_bright_component(
+        detection_gray, header, min_radius, max_radius, previous
+    )
+    if ringed is not None and (previous is None or _radius_matches_track(ringed, previous)):
+        return ringed
+
+    _, thresholded = cv2.threshold(
+        detection_gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU
+    )
     mask = thresholded.astype(np.uint8, copy=False)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(mask)
     if count <= 1:
@@ -233,7 +308,7 @@ def detect_bright_disk(
     contour = max(contours, key=cv2.contourArea)
     perimeter = cv2.arcLength(contour, True)
     circularity = 4.0 * np.pi * cv2.contourArea(contour) / max(perimeter * perimeter, 1.0)
-    if circularity < 0.2 or max(width, height) / max(1, min(width, height)) > 1.8:
+    if circularity < 0.08 or max(width, height) / max(1, min(width, height)) > 2.0:
         return None
     (center_x, center_y), radius = cv2.minEnclosingCircle(contour)
     center_x += x

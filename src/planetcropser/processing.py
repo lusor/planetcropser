@@ -74,7 +74,7 @@ def crop_ser_file(
     source: str | Path,
     destination: str | Path,
     *,
-    margin: float = 1.0,
+    margin: float = 0.5,
     min_radius: int = 2,
     max_radius: int | None = None,
     strategy: Literal["bright", "circle"] = "bright",

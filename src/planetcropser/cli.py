@@ -23,7 +23,12 @@ def main() -> int:
     )
     parser.add_argument("input", help="input SER, AVI, MP4, or other OpenCV-readable video")
     parser.add_argument("output", nargs="?", help="output SER file (default: <input>_cropped.ser)")
-    parser.add_argument("--margin", type=float, default=1.0, help="crop margin as a fraction of radius")
+    parser.add_argument(
+        "--margin",
+        type=float,
+        default=0.5,
+        help="crop margin as a fraction of radius (default: 0.5)",
+    )
     parser.add_argument("--min-radius", type=_radius, default=2)
     parser.add_argument("--max-radius", type=_radius)
     parser.add_argument(

@@ -46,7 +46,7 @@ def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     output = tmp_path / "output.ser"
     frame = np.arange(1600, dtype=np.uint8).reshape(40, 40)
     _write_ser(source, [frame], 40, 40)
-    detections = iter([Disk(7, 20, 5)])
+    detections = iter([Disk(5, 20, 5)])
     monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
     crop_ser_file(source, output)
@@ -55,8 +55,8 @@ def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     pixels = np.frombuffer(
         output.read_bytes()[HEADER_SIZE:], dtype=np.uint8
     ).reshape(output_header.height, output_header.width)
-    assert np.all(pixels[:, :3] == 0)
-    assert pixels[10, 3] == frame[20, 0]
+    assert np.all(pixels[:, :2] == 0)
+    assert pixels[8, 2] == frame[20, 0]
 
 
 def test_crop_preserves_big_endian_16_bit_samples(tmp_path, monkeypatch):

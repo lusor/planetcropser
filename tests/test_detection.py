@@ -1,7 +1,9 @@
 import struct
+from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 import planetcropser.detection as detection
 from planetcropser.detection import (
@@ -12,7 +14,7 @@ from planetcropser.detection import (
     is_fully_inside_frame,
 )
 from planetcropser.processing import _smooth, crop_ser_file
-from planetcropser.ser import HEADER_SIZE, parse_header
+from planetcropser.ser import HEADER_SIZE, decode_frame, iter_frame_bytes, parse_header
 
 
 def _header(width, height, pixel_depth=8):
@@ -43,6 +45,58 @@ def test_detects_outer_limb_of_partially_eclipsed_disk():
     assert abs(disk.y - center[1]) < 6
     assert abs(disk.radius - 38) < 7
     assert is_fully_inside_frame(disk, 160, 160)
+
+
+def test_first_saturn_frames_are_detectable_without_false_clipping():
+    source = Path(__file__).resolve().parents[1] / "testfiles" / "saturn1.ser"
+    with source.open("rb") as stream:
+        header = parse_header(stream.read(HEADER_SIZE))
+
+        def frame_factory():
+            stream.seek(HEADER_SIZE)
+            for index, frame in enumerate(iter_frame_bytes(stream, header)):
+                if index == 3:
+                    break
+                yield frame
+
+        disks, clipped, strategy = detect_file_frames(
+            frame_factory,
+            header,
+            frame_count=3,
+            min_radius=2,
+            max_radius=None,
+            strategy="bright",
+        )
+
+    assert strategy == "bright regions"
+    assert len(disks) == 3
+    assert all(disk is not None for disk in disks)
+    assert clipped == [False, False, False]
+    for disk in disks:
+        assert 25 <= disk.radius <= 45
+        assert abs(disk.x - header.width / 2) < 20
+        assert abs(disk.y - header.height / 2) < 20
+        assert 60 <= disk.crop_radius <= 85
+
+
+def test_saturn2_frame_2177_is_detected_after_similar_frame_2176():
+    source = Path(__file__).resolve().parents[1] / "testfiles" / "saturn2.ser"
+    with source.open("rb") as stream:
+        header = parse_header(stream.read(HEADER_SIZE))
+        stream.seek(HEADER_SIZE + 2175 * header.frame_size)
+        frames = iter_frame_bytes(stream, header)
+        previous_frame = decode_frame(next(frames), header)
+        target_frame = decode_frame(next(frames), header)
+
+    previous = detect_bright_disk(previous_frame.tobytes(), header)
+    disk = detect_bright_disk(target_frame.tobytes(), header, previous=previous)
+
+    assert previous is not None
+    assert disk is not None
+    assert not disk.clipped
+    assert abs(disk.x - previous.x) < 10
+    assert abs(disk.y - previous.y) < 10
+    assert abs(disk.radius - previous.radius) < 15
 
 
 def test_visibility_rejects_clipped_globe_or_ring_but_not_margin():
@@ -80,18 +134,43 @@ def test_detects_disk_from_a_crescent_arc():
     assert abs(disk.radius - 38) < 7
 
 
-def test_bright_region_strategy_fits_eclipsed_sun_limb():
-    frame = np.zeros((160, 160), dtype=np.uint8)
+@pytest.mark.parametrize(
+    ("pixel_depth", "dtype", "brightness"),
+    [(8, np.uint8, 230), (16, np.uint16, 60000)],
+)
+def test_bright_region_strategy_fits_eclipsed_sun_limb(pixel_depth, dtype, brightness):
+    frame = np.zeros((160, 160), dtype=dtype)
     center = (79, 81)
-    cv2.circle(frame, center, 38, 230, -1)
+    cv2.circle(frame, center, 38, brightness, -1)
     cv2.circle(frame, (101, 81), 23, 0, -1)
 
-    disk = detect_bright_disk(frame.tobytes(), _header(160, 160))
+    disk = detect_bright_disk(frame.tobytes(), _header(160, 160, pixel_depth))
 
     assert disk is not None
     assert abs(disk.x - center[0]) < 6
     assert abs(disk.y - center[1]) < 6
     assert abs(disk.radius - 38) < 7
+
+
+@pytest.mark.parametrize(
+    ("pixel_depth", "dtype", "planet_brightness", "ring_brightness"),
+    [(8, np.uint8, 230, 150), (16, np.uint16, 60000, 40000)],
+)
+def test_bright_strategy_detects_globe_and_rings(
+    pixel_depth, dtype, planet_brightness, ring_brightness
+):
+    frame = np.zeros((160, 240), dtype=dtype)
+    center = (120, 80)
+    cv2.ellipse(frame, center, (58, 20), 0, 0, 360, ring_brightness, 4)
+    cv2.circle(frame, center, 18, planet_brightness, -1)
+
+    disk = detect_bright_disk(frame.tobytes(), _header(240, 160, pixel_depth))
+
+    assert disk is not None
+    assert abs(disk.x - center[0]) < 4
+    assert abs(disk.y - center[1]) < 4
+    assert 15 <= disk.radius <= 24
+    assert disk.crop_radius >= 55
 
 
 def test_bright_strategy_accepts_16_bit_ser_frames():
@@ -219,7 +298,7 @@ def test_saturn_crop_includes_ring_system_and_centers_globe(tmp_path):
     output = tmp_path / "saturn-crop.ser"
     source.write_bytes(_header(240, 160).raw + frame.tobytes())
 
-    dimensions = crop_ser_file(source, output, strategy="circle")
+    dimensions = crop_ser_file(source, output, strategy="circle", margin=1.0)
 
     result = output.read_bytes()
     output_header = parse_header(result[:HEADER_SIZE])

@@ -55,7 +55,8 @@ If the selected strategy misses a frame, that frame is dropped and logged; the
 program does not switch strategies partway through the file.
 
 The crop is sized from the largest detected disk or ring extent across the
-recording, plus 100% margin. For difficult recordings, tune the automatic
+recording, plus 50% margin by default (half the detected radius on each side).
+Change this with `--margin`. For difficult recordings, tune the automatic
 detector's radius range with `--min-radius` and `--max-radius`.
 
 If automatic detection fails, a target that is fully obscured or has no
