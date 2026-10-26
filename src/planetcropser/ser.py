@@ -13,6 +13,7 @@ HEADER_SIZE = 178
 _WIDTH_OFFSET = 26
 _HEIGHT_OFFSET = 30
 _FRAME_COUNT_OFFSET = 38
+_ENDIANNESS_OFFSET = 22
 _COLOR_CHANNELS = {0: 1, 8: 1, 9: 1, 10: 1, 11: 1, 100: 3, 101: 3}
 
 
@@ -80,7 +81,7 @@ def decode_frame(frame: bytes, header: SerHeader) -> np.ndarray:
     if header.bytes_per_sample == 1:
         dtype = np.dtype("u1")
     else:
-        dtype = np.dtype("<u2" if header.little_endian else ">u2")
+        dtype = np.dtype(">u2" if header.little_endian else "<u2")
     shape = (header.height, header.width)
     if header.channels == 3:
         shape += (3,)
@@ -99,6 +100,22 @@ def encode_header(
     if frame_count is not None:
         struct.pack_into("<I", raw, _FRAME_COUNT_OFFSET, frame_count)
     return bytes(raw)
+
+
+def swap_pixel_endianness(header: SerHeader) -> SerHeader:
+    """Return a header with the opposite pixel byte order and matching raw flag."""
+    raw = bytearray(header.raw)
+    little_endian = 1 - header.little_endian
+    struct.pack_into("<I", raw, _ENDIANNESS_OFFSET, little_endian)
+    return SerHeader(
+        raw=bytes(raw),
+        color_id=header.color_id,
+        little_endian=little_endian,
+        width=header.width,
+        height=header.height,
+        pixel_depth=header.pixel_depth,
+        frame_count=header.frame_count,
+    )
 
 
 def create_ser_header(

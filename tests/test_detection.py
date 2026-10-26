@@ -14,15 +14,21 @@ from planetcropser.detection import (
     is_fully_inside_frame,
 )
 from planetcropser.processing import _smooth, crop_ser_file
-from planetcropser.ser import HEADER_SIZE, decode_frame, iter_frame_bytes, parse_header
+from planetcropser.ser import (
+    HEADER_SIZE,
+    create_ser_header,
+    decode_frame,
+    iter_frame_bytes,
+    parse_header,
+)
 
 
-def _header(width, height, pixel_depth=8):
+def _header(width, height, pixel_depth=8, little_endian=0):
     raw = bytearray(HEADER_SIZE)
     raw[:14] = b"LUCAM-RECORDER"
     for offset, value in (
         (18, 0),
-        (22, 1),
+        (22, little_endian),
         (26, width),
         (30, height),
         (34, pixel_depth),
@@ -47,7 +53,7 @@ def test_detects_outer_limb_of_partially_eclipsed_disk():
     assert is_fully_inside_frame(disk, 160, 160)
 
 
-def test_first_saturn_frames_are_detectable_without_false_clipping():
+def test_first_saturn_frames_are_detectable_with_box_strategy():
     source = Path(__file__).resolve().parents[1] / "testfiles" / "saturn1.ser"
     with source.open("rb") as stream:
         header = parse_header(stream.read(HEADER_SIZE))
@@ -65,15 +71,16 @@ def test_first_saturn_frames_are_detectable_without_false_clipping():
             frame_count=3,
             min_radius=2,
             max_radius=None,
-            strategy="bright",
+            strategy="box",
         )
 
-    assert strategy == "bright regions"
+    assert strategy == "box"
     assert len(disks) == 3
     assert all(disk is not None for disk in disks)
     assert clipped == [False, False, False]
     for disk in disks:
-        assert 25 <= disk.radius <= 45
+        assert 120 <= disk.box_width <= 150
+        assert 45 <= disk.box_height <= 65
         assert abs(disk.x - header.width / 2) < 20
         assert abs(disk.y - header.height / 2) < 20
         assert 60 <= disk.crop_radius <= 85
@@ -184,6 +191,244 @@ def test_bright_strategy_accepts_16_bit_ser_frames():
     assert abs(disk.x - 60) < 5
     assert abs(disk.y - 60) < 5
     assert abs(disk.radius - 28) < 6
+
+
+def test_detection_normalizes_big_endian_pixels_without_changing_values():
+    frame = np.zeros((120, 120), dtype=np.uint16)
+    cv2.circle(frame, (60, 60), 28, 50000, -1)
+    little_header = _header(120, 120, pixel_depth=16, little_endian=0)
+    big_header = _header(120, 120, pixel_depth=16, little_endian=1)
+
+    little_frame = frame.astype("<u2").tobytes()
+    big_frame = frame.astype(">u2").tobytes()
+    decoded = detection._gray(big_frame, big_header)
+
+    assert decoded.dtype.isnative
+    np.testing.assert_array_equal(decoded, frame)
+
+    little_disk = detection.detect_box_disk(little_frame, little_header)
+    big_disk = detection.detect_box_disk(big_frame, big_header)
+    assert little_disk == big_disk
+
+
+def test_box_strategy_detects_single_bright_object_and_flags_edge_clipping():
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(frame, (80, 82), 30, 210, -1)
+    cv2.circle(frame, (112, 82), 20, 0, -1)
+
+    disk = detection.detect_box_disk(frame.tobytes(), _header(160, 160))
+
+    assert disk is not None
+    assert abs(disk.x - 80) < 6
+    assert abs(disk.y - 82) < 6
+    assert 24 <= disk.radius <= 38
+    assert not disk.clipped
+
+    clipped = np.zeros((120, 120), dtype=np.uint8)
+    cv2.circle(clipped, (20, 60), 25, 220, -1)
+    clipped_disk = detection.detect_box_disk(clipped.tobytes(), _header(120, 120))
+
+    assert clipped_disk is not None
+    assert clipped_disk.clipped
+
+    wide_and_shallow = np.zeros((120, 160), dtype=np.uint8)
+    cv2.rectangle(wide_and_shallow, (30, 10), (129, 29), 220, -1)
+    rectangle_disk = detection.detect_box_disk(
+        wide_and_shallow.tobytes(), _header(160, 120)
+    )
+    assert rectangle_disk is not None
+    assert is_fully_inside_frame(rectangle_disk, 160, 120)
+
+
+@pytest.mark.parametrize(
+    ("pixel_depth", "dtype", "brightness"),
+    [(8, np.uint8, 200), (16, np.uint16, 50000)],
+)
+def test_box_strategy_uses_the_same_detection_for_8_and_16_bit_frames(
+    pixel_depth, dtype, brightness
+):
+    frame = np.zeros((120, 160), dtype=dtype)
+    cv2.rectangle(frame, (50, 35), (105, 84), brightness, -1)
+    frame[10, 10] = np.iinfo(dtype).max
+
+    disk = detection.detect_box_disk(
+        frame.tobytes(), _header(160, 120, pixel_depth=pixel_depth)
+    )
+
+    assert disk is not None
+    assert abs(disk.x - 78) <= 1
+    assert abs(disk.y - 60) <= 1
+    assert 27 <= disk.radius <= 29
+
+
+def test_blackpoint_strategy_thresholds_at_configured_percent_of_native_maximum():
+    frame = np.zeros((120, 160), dtype=np.uint16)
+    cv2.rectangle(frame, (50, 35), (105, 84), 50000, -1)
+    frame[10, 10] = 60000
+    header = _header(160, 120, pixel_depth=16, little_endian=0)
+
+    disk = detection.detect_blackpoint_disk(frame.astype("<u2").tobytes(), header)
+
+    assert disk is not None
+    assert disk.box_width == 56
+    assert disk.box_height == 50
+    assert disk.x == 78
+    assert disk.y == 60
+
+
+def test_blackpoint_strategy_measures_saturn1_frame_one():
+    source = Path(__file__).resolve().parents[1] / "testfiles" / "saturn1.ser"
+    with source.open("rb") as stream:
+        header = parse_header(stream.read(HEADER_SIZE))
+        frame = next(iter_frame_bytes(stream, header))
+
+    disk = detection.detect_blackpoint_disk(frame, header)
+
+    assert disk is not None
+    assert (disk.box_width, disk.box_height) == (141, 62)
+    assert is_fully_inside_frame(disk, header.width, header.height)
+
+
+def test_blackpoint_percent_changes_threshold_and_is_validated():
+    frame = np.zeros((120, 160), dtype=np.uint16)
+    cv2.rectangle(frame, (50, 35), (105, 84), 5000, -1)
+    frame[10, 10] = 60000
+    frame_bytes = frame.astype("<u2").tobytes()
+    header = _header(160, 120, pixel_depth=16)
+
+    assert detection.detect_blackpoint_disk(
+        frame_bytes, header, blackpoint_percent=10
+    ) is None
+    disk = detection.detect_blackpoint_disk(
+        frame_bytes, header, blackpoint_percent=5
+    )
+    assert disk is not None
+    assert (disk.box_width, disk.box_height) == (56, 50)
+
+    with pytest.raises(ValueError, match="Blackpoint percent"):
+        detection.detect_blackpoint_disk(frame_bytes, header, blackpoint_percent=0)
+
+
+def test_box_strategy_rejects_ambiguous_components_and_unstable_tracks():
+    ambiguous = np.zeros((120, 180), dtype=np.uint8)
+    cv2.circle(ambiguous, (50, 60), 20, 220, -1)
+    cv2.circle(ambiguous, (130, 60), 20, 220, -1)
+
+    assert detection.detect_box_disk(ambiguous.tobytes(), _header(180, 120)) is None
+
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+    previous = detection.detect_box_disk(frame.tobytes(), _header(160, 160))
+    assert previous is not None
+
+    changed_size = np.zeros_like(frame)
+    cv2.circle(changed_size, (80, 80), 45, 220, -1)
+    assert detection.detect_box_disk(
+        changed_size.tobytes(), _header(160, 160), previous=previous
+    ) is None
+
+    jumped = np.zeros_like(frame)
+    cv2.circle(jumped, (145, 80), 20, 220, -1)
+    assert detection.detect_box_disk(
+        jumped.tobytes(), _header(160, 160), previous=previous
+    ) is None
+
+
+def test_box_strategy_does_not_retain_noise_only_frames():
+    rng = np.random.default_rng(42)
+    frame = np.clip(
+        50 + rng.normal(0, 3, (120, 160)), 0, 255
+    ).astype(np.uint8)
+    header = _header(160, 120)
+
+    disks, _, _ = detect_file_frames(
+        lambda: iter((frame.tobytes(),)),
+        header,
+        frame_count=1,
+        min_radius=2,
+        max_radius=None,
+        strategy="box",
+    )
+
+    assert disks == [None]
+
+
+def test_box_strategy_detects_representative_frames_in_sample_recordings():
+    testfiles = Path(__file__).resolve().parents[1] / "testfiles"
+    for name in ("saturn1.ser", "saturn2.ser"):
+        with (testfiles / name).open("rb") as stream:
+            header = parse_header(stream.read(HEADER_SIZE))
+            sample_indices = sorted({0, header.frame_count // 2, header.frame_count - 1})
+            previous = None
+            for index in sample_indices:
+                stream.seek(HEADER_SIZE + index * header.frame_size)
+                disk = detection.detect_box_disk(
+                    stream.read(header.frame_size), header, previous=previous
+                )
+                assert disk is not None, f"{name} frame {index} was not detected"
+                assert is_fully_inside_frame(disk, header.width, header.height)
+                previous = disk
+
+    capture = cv2.VideoCapture(str(testfiles / "sun1.mp4"))
+    assert capture.isOpened()
+    total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    sample_indices = sorted({0, total_frames // 2, total_frames - 1})
+    previous = None
+    for index in sample_indices:
+        capture.set(cv2.CAP_PROP_POS_FRAMES, index)
+        ok, frame = capture.read()
+        assert ok
+        height, width = frame.shape[:2]
+        header = create_ser_header(width, height, 1, 101)
+        disk = detection.detect_box_disk(frame.tobytes(), header, previous=previous)
+        assert disk is not None, f"sun1.mp4 frame {index} was not detected"
+        assert is_fully_inside_frame(disk, width, height)
+        previous = disk
+    capture.release()
+
+
+def test_default_strategy_is_blackpoint_for_new_detection_pipeline(monkeypatch):
+    seen = {}
+
+    def fake_detector(*args, **kwargs):
+        seen["called"] = True
+        return Disk(40, 50, 10)
+
+    monkeypatch.setattr(detection, "detect_blackpoint_disk", fake_detector)
+
+    disks, clipped, strategy = detect_file_frames(
+        lambda: iter((b"frame-1", b"frame-2")),
+        _header(100, 100),
+        frame_count=2,
+        min_radius=2,
+        max_radius=None,
+    )
+
+    assert seen["called"]
+    assert strategy == "blackpoint threshold"
+    assert len(disks) == 2
+    assert clipped == [False, False]
+
+
+def test_blackpoint_strategy_is_selectable_for_entire_file(monkeypatch):
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Disk(40, 50, 10),
+    )
+
+    disks, _, strategy = detect_file_frames(
+        lambda: iter((b"frame",)),
+        _header(100, 100),
+        frame_count=1,
+        min_radius=2,
+        max_radius=None,
+        strategy="blackpoint",
+    )
+
+    assert strategy == "blackpoint threshold"
+    assert len(disks) == 1
+    assert disks[0] is not None
 
 
 def test_selected_strategy_is_used_for_entire_file_without_fallback(monkeypatch):

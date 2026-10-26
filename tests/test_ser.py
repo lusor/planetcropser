@@ -29,7 +29,7 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     detections = iter([Disk(2, 2, 1)])
     monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
-    dimensions = crop_ser_file(source, output, margin=0)
+    dimensions = crop_ser_file(source, output, margin=0, strategy="bright")
 
     result = output.read_bytes()
     output_header = parse_header(result[:HEADER_SIZE])
@@ -41,6 +41,35 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     assert result[-len(timestamps):] == timestamps
 
 
+def test_default_strategy_crops_a_bright_object_using_its_box(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+
+    crop_ser_file(source, output, margin=0.5)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert output_header.frame_count == 1
+    assert 60 <= output_header.width <= 64
+    assert output_header.width == output_header.height
+
+
+def test_default_strategy_preserves_rectangular_object_dimensions(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((120, 160), dtype=np.uint8)
+    cv2.rectangle(frame, (50, 50), (109, 69), 230, -1)
+    _write_ser(source, [frame], 160, 120)
+
+    dimensions = crop_ser_file(source, output, margin=0.5)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert dimensions == (90, 30)
+    assert (output_header.width, output_header.height) == (90, 30)
+
+
 def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"
@@ -49,7 +78,7 @@ def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     detections = iter([Disk(5, 20, 5)])
     monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
-    crop_ser_file(source, output)
+    crop_ser_file(source, output, strategy="bright")
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     pixels = np.frombuffer(
@@ -64,7 +93,7 @@ def test_crop_preserves_big_endian_16_bit_samples(tmp_path, monkeypatch):
     output = tmp_path / "output.ser"
     header = bytearray(HEADER_SIZE)
     header[:14] = b"LUCAM-RECORDER"
-    for offset, value in ((18, 0), (22, 0), (26, 4), (30, 4), (34, 16), (38, 1)):
+    for offset, value in ((18, 0), (22, 1), (26, 4), (30, 4), (34, 16), (38, 1)):
         struct.pack_into("<I", header, offset, value)
     frame = np.arange(16, dtype=">u2").reshape(4, 4)
     source.write_bytes(bytes(header) + frame.tobytes())
@@ -72,12 +101,41 @@ def test_crop_preserves_big_endian_16_bit_samples(tmp_path, monkeypatch):
     detections = iter([Disk(2, 2, 1)])
     monkeypatch.setattr(detection, "detect_bright_disk", lambda *args, **kwargs: next(detections))
 
-    crop_ser_file(source, output, margin=0)
+    crop_ser_file(source, output, margin=0, strategy="bright")
 
     result = output.read_bytes()
     output_header = parse_header(result[:HEADER_SIZE])
     pixels = np.frombuffer(result[HEADER_SIZE:HEADER_SIZE + 8], dtype=">u2")
     assert (output_header.width, output_header.height) == (2, 2)
+    assert pixels.tolist() == [5, 6, 9, 10]
+
+
+def test_swap_endianness_corrects_wrong_header_and_preserves_pixel_values(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "wrong-endianness.ser"
+    output = tmp_path / "corrected.ser"
+    header = bytearray(HEADER_SIZE)
+    header[:14] = b"LUCAM-RECORDER"
+    for offset, value in ((18, 0), (22, 1), (26, 4), (30, 4), (34, 16), (38, 1)):
+        struct.pack_into("<I", header, offset, value)
+    frame = np.arange(16, dtype="<u2").reshape(4, 4)
+    source.write_bytes(bytes(header) + frame.tobytes())
+    monkeypatch.setattr(
+        detection,
+        "detect_bright_disk",
+        lambda *args, **kwargs: Disk(2, 2, 1),
+    )
+
+    dimensions = crop_ser_file(
+        source, output, margin=0, strategy="bright", swap_endianness=True
+    )
+
+    result = output.read_bytes()
+    output_header = parse_header(result[:HEADER_SIZE])
+    pixels = np.frombuffer(result[HEADER_SIZE:HEADER_SIZE + 8], dtype="<u2")
+    assert dimensions == (2, 2)
+    assert output_header.little_endian == 0
     assert pixels.tolist() == [5, 6, 9, 10]
 
 
@@ -90,7 +148,7 @@ def test_ser_drops_unrecognized_frame_and_keeps_matching_timestamps(tmp_path, ca
     timestamps = struct.pack("<QQQ", 100, 200, 300)
     _write_ser(source, [planet, blank, planet], 160, 160, timestamps)
 
-    crop_ser_file(source, output, margin=0)
+    crop_ser_file(source, output, margin=0, strategy="bright")
 
     result = output.read_bytes()
     output_header = parse_header(result[:HEADER_SIZE])
@@ -114,7 +172,7 @@ def test_ser_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monke
         lambda frame, *args, **kwargs: Disk(80, 80, 30) if frame != frames[1].tobytes() else Disk(20, 80, 30),
     )
 
-    crop_ser_file(source, output, margin=0)
+    crop_ser_file(source, output, margin=0, strategy="bright")
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2

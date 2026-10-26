@@ -43,16 +43,28 @@ different `.ser` output path as the second argument. Video formats depend on
 the codecs available to OpenCV on your system. The CLI shows frame progress for
 detection and SER writing.
 
-Detection uses one strategy for the entire file. The default `bright` strategy
-fits the brightest round thresholded region; choose `circle` for the existing
-Hough circle search:
+Detection uses one strategy for the entire file. The default `blackpoint`
+strategy thresholds pixels above 10% of each frame's brightest pixel, then
+uses the dominant bright component's bounding box without assuming a particular
+shape. It rejects ambiguous detections and frames where the box reaches the
+frame edge. The crop width and height are sized independently from the largest
+detected box in each dimension. Configure the threshold with
+`--blackpoint-percent`; `box` instead uses Otsu thresholding, `bright` uses the
+round-object bright-region search, and `circle` uses the Hough circle search:
 
 ```bash
+planetcropser input.ser --blackpoint-percent 7.5
+planetcropser input.ser --strategy box
 planetcropser input.mp4 --strategy circle
 ```
 
 If the selected strategy misses a frame, that frame is dropped and logged; the
 program does not switch strategies partway through the file.
+
+For 16-bit SER input, the header byte-order flag is used to read pixel samples
+(`0` means little-endian and `1` means big-endian). If that flag is incorrect,
+pass `--swap-endianness`; the cropped SER output will contain the corrected
+byte-order flag.
 
 The crop is sized from the largest detected disk or ring extent across the
 recording, plus 50% margin by default (half the detected radius on each side).

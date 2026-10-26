@@ -13,12 +13,20 @@ import numpy as np
 from tqdm import tqdm
 
 from .detection import Disk, detect_file_frames, fill_missing_disks
-from .ser import HEADER_SIZE, SerHeader, decode_frame, encode_header, iter_frame_bytes, parse_header
+from .ser import (
+    HEADER_SIZE,
+    SerHeader,
+    decode_frame,
+    encode_header,
+    iter_frame_bytes,
+    parse_header,
+    swap_pixel_endianness,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _crop(frame: bytes, header: SerHeader, center: Disk, size: int) -> bytes:
+def _crop(frame: bytes, header: SerHeader, center: Disk, size: int | tuple[int, int]) -> bytes:
     image = decode_frame(frame, header)
     return _crop_array(image, center, size, header.color_id in (8, 9, 10, 11)).tobytes()
 
@@ -26,21 +34,22 @@ def _crop(frame: bytes, header: SerHeader, center: Disk, size: int) -> bytes:
 def _crop_array(
     image: np.ndarray,
     center: Disk,
-    size: int,
+    size: int | tuple[int, int],
     align_to_even: bool = False,
 ) -> np.ndarray:
-    x0 = int(round(center.x - size / 2))
-    y0 = int(round(center.y - size / 2))
+    crop_width, crop_height = (size, size) if isinstance(size, int) else size
+    x0 = int(round(center.x - crop_width / 2))
+    y0 = int(round(center.y - crop_height / 2))
     if align_to_even:
         x0 -= x0 % 2
         y0 -= y0 % 2
-    shape = (size, size) + image.shape[2:]
+    shape = (crop_height, crop_width) + image.shape[2:]
     cropped = np.zeros(shape, dtype=image.dtype)
     height, width = image.shape[:2]
     source_x0 = max(0, x0)
     source_y0 = max(0, y0)
-    source_x1 = min(width, x0 + size)
-    source_y1 = min(height, y0 + size)
+    source_x1 = min(width, x0 + crop_width)
+    source_y1 = min(height, y0 + crop_height)
     target_x0 = source_x0 - x0
     target_y0 = source_y0 - y0
     cropped[
@@ -65,6 +74,16 @@ def _smooth(disks: list[Disk], window_size: int = 7) -> list[Disk]:
                     if any(item.extent is not None for item in window)
                     else None
                 ),
+                box_width=(
+                    float(np.median([item.box_width for item in window if item.box_width is not None]))
+                    if any(item.box_width is not None for item in window)
+                    else None
+                ),
+                box_height=(
+                    float(np.median([item.box_height for item in window if item.box_height is not None]))
+                    if any(item.box_height is not None for item in window)
+                    else None
+                ),
             )
         )
     return result
@@ -77,7 +96,9 @@ def crop_ser_file(
     margin: float = 0.5,
     min_radius: int = 2,
     max_radius: int | None = None,
-    strategy: Literal["bright", "circle"] = "bright",
+    strategy: Literal["blackpoint", "box", "bright", "circle"] = "blackpoint",
+    blackpoint_percent: float = 10.0,
+    swap_endianness: bool = False,
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -87,9 +108,16 @@ def crop_ser_file(
         raise ValueError("Margin must be non-negative")
     if min_radius < 2 or (max_radius is not None and max_radius < min_radius):
         raise ValueError("Radius limits must satisfy 2 <= min_radius <= max_radius")
+    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
+        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
+        if swap_endianness:
+            if header.bytes_per_sample == 1:
+                raise ValueError("--swap-endianness requires 16-bit SER pixels")
+            header = swap_pixel_endianness(header)
+
         def frame_factory():
             input_file.seek(HEADER_SIZE)
             yield from iter_frame_bytes(input_file, header)
@@ -101,6 +129,7 @@ def crop_ser_file(
             min_radius=min_radius,
             max_radius=max_radius,
             strategy=strategy,
+            blackpoint_percent=blackpoint_percent,
             frame_label="SER",
         )
         logger.info("Using %s strategy for %s", strategy, source_path.name)
@@ -112,13 +141,19 @@ def crop_ser_file(
         raise ValueError("No planetary disk detected in any frame")
     trailing = _filter_frame_timestamps(trailing, header.frame_count, retained_indices)
 
-    crop_size = int(
-        math.ceil(max(tracked[index].crop_radius for index in retained_indices) * 2 * (1 + margin))
+    crop_width = int(
+        math.ceil(max(disks[index].crop_width for index in retained_indices) * (1 + margin))
     )
-    crop_size = max(2, crop_size)
-    if header.color_id in (8, 9, 10, 11) and crop_size % 2:
-        crop_size += 1
-    output_header = encode_header(header, crop_size, crop_size, len(retained_indices))
+    crop_height = int(
+        math.ceil(max(disks[index].crop_height for index in retained_indices) * (1 + margin))
+    )
+    crop_width = max(2, crop_width)
+    crop_height = max(2, crop_height)
+    if header.color_id in (8, 9, 10, 11):
+        crop_width += crop_width % 2
+        crop_height += crop_height % 2
+    crop_size = (crop_width, crop_height)
+    output_header = encode_header(header, crop_width, crop_height, len(retained_indices))
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
@@ -138,7 +173,7 @@ def crop_ser_file(
                         zip(iter_frame_bytes(input_file, header), tracked)
                     ):
                         if disks[index] is not None:
-                            output_file.write(_crop(frame, header, disk, crop_size))
+                            output_file.write(_crop(frame, header, tracked[index], crop_size))
                         progress.update(1)
                 output_file.write(trailing)
         os.replace(temporary_path, destination_path)
@@ -146,7 +181,7 @@ def crop_ser_file(
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
         raise
-    return crop_size, crop_size
+    return crop_size
 
 
 def _filter_frame_timestamps(

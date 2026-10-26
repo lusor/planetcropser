@@ -57,7 +57,8 @@ def crop_video_file(
     margin: float = 0.5,
     min_radius: int = 2,
     max_radius: int | None = None,
-    strategy: Literal["bright", "circle"] = "bright",
+    strategy: Literal["blackpoint", "box", "bright", "circle"] = "blackpoint",
+    blackpoint_percent: float = 10.0,
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -66,6 +67,8 @@ def crop_video_file(
     if destination_path.suffix.lower() != ".ser":
         raise ValueError("Output file must use the .ser extension")
     _validate_options(margin, min_radius, max_radius)
+    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
+        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
 
     capture = _capture(source_path)
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -108,6 +111,7 @@ def crop_video_file(
         min_radius=min_radius,
         max_radius=max_radius,
         strategy=strategy,
+        blackpoint_percent=blackpoint_percent,
         frame_label="video",
     )
     logger.info("Using %s strategy for %s", strategy, source_path.name)
@@ -117,15 +121,21 @@ def crop_video_file(
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
     output_frame_count = len(retained_indices)
 
-    crop_size = int(
-        math.ceil(max(tracked[index].crop_radius for index in retained_indices) * 2 * (1 + margin))
+    crop_width = int(
+        math.ceil(max(disks[index].crop_width for index in retained_indices) * (1 + margin))
     )
-    crop_size = max(2, crop_size)
-    if input_header.color_id in (8, 9, 10, 11) and crop_size % 2:
-        crop_size += 1
+    crop_height = int(
+        math.ceil(max(disks[index].crop_height for index in retained_indices) * (1 + margin))
+    )
+    crop_width = max(2, crop_width)
+    crop_height = max(2, crop_height)
+    if input_header.color_id in (8, 9, 10, 11):
+        crop_width += crop_width % 2
+        crop_height += crop_height % 2
+    crop_size = (crop_width, crop_height)
     output_header = create_ser_header(
-        crop_size,
-        crop_size,
+        crop_width,
+        crop_height,
         output_frame_count,
         input_header.color_id,
     )
@@ -172,4 +182,4 @@ def crop_video_file(
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
         raise
-    return crop_size, crop_size
+    return crop_size

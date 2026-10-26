@@ -23,14 +23,26 @@ class Disk:
     radius: float
     extent: float | None = None
     clipped: bool = False
+    box_width: float | None = None
+    box_height: float | None = None
 
     @property
     def crop_radius(self) -> float:
         return self.extent if self.extent is not None else self.radius
 
+    @property
+    def crop_width(self) -> float:
+        return self.box_width if self.box_width is not None else self.crop_radius * 2
+
+    @property
+    def crop_height(self) -> float:
+        return self.box_height if self.box_height is not None else self.crop_radius * 2
+
 
 def _gray(frame: bytes, header: SerHeader) -> np.ndarray:
     image = decode_frame(frame, header)
+    if not image.dtype.isnative:
+        image = image.astype(image.dtype.newbyteorder("="))
     if header.channels == 1:
         return image
     code = cv2.COLOR_RGB2GRAY if header.color_id == 100 else cv2.COLOR_BGR2GRAY
@@ -40,11 +52,13 @@ def _gray(frame: bytes, header: SerHeader) -> np.ndarray:
 def is_fully_inside_frame(disk: Disk, width: int, height: int) -> bool:
     if disk.clipped:
         return False
+    half_width = disk.box_width / 2 if disk.box_width is not None else disk.radius
+    half_height = disk.box_height / 2 if disk.box_height is not None else disk.radius
     return (
-        disk.x - disk.radius >= 0
-        and disk.y - disk.radius >= 0
-        and disk.x + disk.radius <= width - 1
-        and disk.y + disk.radius <= height - 1
+        disk.x - half_width >= 0
+        and disk.y - half_height >= 0
+        and disk.x + half_width <= width - 1
+        and disk.y + half_height <= height - 1
     )
 
 
@@ -232,6 +246,98 @@ def detect_disk(
     return circle
 
 
+def _detect_box_from_mask(
+    mask: np.ndarray,
+    header: SerHeader,
+    previous: Disk | None = None,
+    min_radius: int = 2,
+    max_radius: int | None = None,
+) -> Disk | None:
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8, copy=False), connectivity=8
+    )
+    if count <= 1:
+        return None
+
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    valid_labels = np.flatnonzero(areas >= min_radius * min_radius) + 1
+    if not valid_labels.size:
+        return None
+
+    candidate_areas = areas[valid_labels - 1]
+    largest_index = int(np.argmax(candidate_areas))
+    label = int(valid_labels[largest_index])
+    if len(candidate_areas) > 1:
+        largest_two = np.partition(candidate_areas, -2)[-2:]
+        if largest_two.max() <= 2 * largest_two.min():
+            return None
+
+    left, top, width, height, _ = stats[label, :5]
+    center_x = left + width / 2.0
+    center_y = top + height / 2.0
+    radius = max(width, height) / 2.0
+    if radius < min_radius or (max_radius is not None and radius > max_radius):
+        return None
+    if previous is not None:
+        separation = np.hypot(center_x - previous.x, center_y - previous.y)
+        if separation > previous.radius * 2.0:
+            return None
+        if radius < previous.radius * 0.5 or radius > previous.radius * 2.0:
+            return None
+
+    clipped = (
+        left <= 0
+        or top <= 0
+        or left + width >= header.width
+        or top + height >= header.height
+    )
+    return Disk(
+        float(center_x),
+        float(center_y),
+        float(radius),
+        clipped=bool(clipped),
+        box_width=float(width),
+        box_height=float(height),
+    )
+
+
+def detect_box_disk(
+    frame: bytes,
+    header: SerHeader,
+    previous: Disk | None = None,
+    min_radius: int = 2,
+    max_radius: int | None = None,
+) -> Disk | None:
+    """Detect a single dominant bright object using Otsu thresholding."""
+    gray = _gray(frame, header)
+    _, thresholded = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    return _detect_box_from_mask(
+        thresholded, header, previous, min_radius, max_radius
+    )
+
+
+def detect_blackpoint_disk(
+    frame: bytes,
+    header: SerHeader,
+    previous: Disk | None = None,
+    min_radius: int = 2,
+    max_radius: int | None = None,
+    blackpoint_percent: float = 10.0,
+) -> Disk | None:
+    """Detect the dominant bright object above a percentage of frame maximum."""
+    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
+        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    gray = _gray(frame, header)
+    maximum = gray.max()
+    if maximum <= 0:
+        return None
+    threshold = maximum * (blackpoint_percent / 100.0)
+    mask = gray > threshold
+    return _detect_box_from_mask(
+        mask, header, previous, min_radius, max_radius
+    )
+
+
 def detect_bright_disk(
     frame: bytes,
     header: SerHeader,
@@ -333,12 +439,15 @@ def detect_file_frames(
     frame_count: int | None,
     min_radius: int,
     max_radius: int | None,
-    strategy: Literal["bright", "circle"] = "bright",
+    strategy: Literal["blackpoint", "box", "bright", "circle"] = "blackpoint",
+    blackpoint_percent: float = 10.0,
     frame_label: str = "",
     progress_label: str = "Detecting target",
 ) -> tuple[list[Disk | None], list[bool], str]:
     """Detect one file with a single explicitly selected strategy."""
     strategies = {
+        "blackpoint": ("blackpoint threshold", detect_blackpoint_disk),
+        "box": ("box", detect_box_disk),
         "bright": ("bright regions", detect_bright_disk),
         "circle": ("circle search", detect_disk),
     }
@@ -346,6 +455,8 @@ def detect_file_frames(
         strategy_name, detector = strategies[strategy]
     except KeyError as exc:
         raise ValueError(f"Unknown detection strategy: {strategy}") from exc
+    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
+        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
 
     disks: list[Disk | None] = []
     clipped_frames: list[bool] = []
@@ -359,7 +470,17 @@ def detect_file_frames(
             unit="frame",
         ) as frames:
             for frame_index, frame in enumerate(frames, start=1):
-                found = detector(frame, header, previous, min_radius, max_radius)
+                if strategy == "blackpoint":
+                    found = detector(
+                        frame,
+                        header,
+                        previous,
+                        min_radius,
+                        max_radius,
+                        blackpoint_percent,
+                    )
+                else:
+                    found = detector(frame, header, previous, min_radius, max_radius)
                 clipped = found is not None and not is_fully_inside_frame(
                     found, header.width, header.height
                 )
