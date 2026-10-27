@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import math
-import logging
 import os
-from pathlib import Path
 import struct
 import tempfile
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -15,9 +14,7 @@ from tqdm import tqdm
 
 from .detection import detect_file_frames
 from .processing import _crop_array
-from .ser import SerHeader, create_ser_header
-
-logger = logging.getLogger(__name__)
+from .ser import create_ser_header
 
 
 def _capture(path: Path) -> cv2.VideoCapture:
@@ -43,7 +40,7 @@ def _validate_options(
     min_size: int,
     max_size: int | None,
 ) -> None:
-    if margin < 0:
+    if not math.isfinite(margin) or margin < 0:
         raise ValueError("Margin must be non-negative")
     if min_size < 2 or (max_size is not None and max_size < min_size):
         raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
@@ -70,9 +67,12 @@ def crop_video_file(
 
     capture = _capture(source_path)
     fps = capture.get(cv2.CAP_PROP_FPS)
-    estimated_frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-    if estimated_frame_count <= 0:
-        estimated_frame_count = None
+    frame_count_value = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+    estimated_frame_count = (
+        int(frame_count_value)
+        if math.isfinite(frame_count_value) and frame_count_value > 0
+        else None
+    )
     if not math.isfinite(fps) or fps <= 0:
         fps = 25.0
     try:
@@ -114,13 +114,15 @@ def crop_video_file(
     frame_count = len(disks)
 
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
+    if not retained_indices:
+        raise ValueError("No planetary disk detected in any frame")
     output_frame_count = len(retained_indices)
 
-    crop_width = int(
-        math.ceil(max(disks[index].width for index in retained_indices) * (1 + margin))
+    crop_width = math.ceil(
+        max(disks[index].width for index in retained_indices) * (1 + margin)
     )
-    crop_height = int(
-        math.ceil(max(disks[index].height for index in retained_indices) * (1 + margin))
+    crop_height = math.ceil(
+        max(disks[index].height for index in retained_indices) * (1 + margin)
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)

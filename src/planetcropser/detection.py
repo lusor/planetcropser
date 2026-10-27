@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from collections.abc import Callable, Iterable
 import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -58,7 +58,7 @@ def _detect_box_from_mask(
     min_size: int = 4,
     max_size: int | None = None,
 ) -> Detection | None:
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(
         mask.astype(np.uint8, copy=False), connectivity=8
     )
     if count <= 1:

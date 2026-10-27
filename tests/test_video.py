@@ -1,11 +1,10 @@
 import struct
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-import planetcropser.detection as detection
+from planetcropser import detection, video
 from planetcropser.detection import Detection
 from planetcropser.ser import HEADER_SIZE, decode_frame, parse_header
 from planetcropser.video import crop_video_file
@@ -81,22 +80,48 @@ def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, mon
     assert "Dropping video frame 2: planet or rings are clipped" in caplog.text
 
 
-def test_zero_margin_crop_keeps_sun1_frame_four_inside(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "testfiles" / "sun1.mp4"
-    output = tmp_path / "sun1.ser"
+def test_zero_margin_video_centers_each_frame_on_its_own_detection(tmp_path):
+    source = tmp_path / "moving.avi"
+    output = tmp_path / "moving.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (200, 120))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for left, width in ((40, 80), (80, 60)):
+        frame = np.zeros((120, 200, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (left, 40), (left + width - 1, 79), (230, 230, 230), -1)
+        writer.write(frame)
+    writer.release()
 
     dimensions = crop_video_file(source, output, margin=0)
 
     result = output.read_bytes()
     header = parse_header(result[:HEADER_SIZE])
-    offset = HEADER_SIZE + 3 * header.frame_size
-    frame = decode_frame(result[offset : offset + header.frame_size], header)
-    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-    mask = gray > gray.max() * 0.1
-    _, xs = np.nonzero(mask)
-
+    assert (header.width, header.height, header.frame_count) == (*dimensions, 2)
+    for index in range(header.frame_count):
+        offset = HEADER_SIZE + index * header.frame_size
+        frame = decode_frame(result[offset : offset + header.frame_size], header)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        mask = gray > gray.max() * 0.1
+        _, xs = np.nonzero(mask)
+        assert abs((xs.min() + xs.max()) / 2 - (dimensions[0] - 1) / 2) <= 1
     assert xs.min() > 0
     assert xs.max() < dimensions[0] - 1
+
+
+def test_video_raises_clear_error_when_no_frames_are_detected(tmp_path):
+    source = tmp_path / "empty.avi"
+    output = tmp_path / "empty.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (80, 80))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for _ in range(2):
+        writer.write(np.zeros((80, 80, 3), dtype=np.uint8))
+    writer.release()
+
+    with pytest.raises(ValueError, match="No planetary disk detected in any frame"):
+        crop_video_file(source, output, margin=0)
+
+    assert not output.exists()
 
 
 def test_video_default_detection_preserves_rectangular_object_dimensions(tmp_path):
@@ -116,3 +141,51 @@ def test_video_default_detection_preserves_rectangular_object_dimensions(tmp_pat
     assert dimensions[0] > dimensions[1]
     assert output_header.width == dimensions[0]
     assert output_header.height == dimensions[1]
+
+
+@pytest.mark.parametrize("margin", [float("nan"), float("inf"), -0.1])
+def test_video_rejects_invalid_margin(tmp_path, margin):
+    with pytest.raises(ValueError, match="Margin"):
+        crop_video_file(
+            tmp_path / "missing.avi", tmp_path / "output.ser", margin=margin
+        )
+
+
+def test_video_handles_non_finite_frame_count_metadata(tmp_path, monkeypatch):
+    frames = []
+    for _ in range(2):
+        frame = np.zeros((80, 120, 3), dtype=np.uint8)
+        cv2.rectangle(frame, (30, 25), (79, 54), (230, 230, 230), -1)
+        frames.append(frame)
+
+    class FakeCapture:
+        def __init__(self):
+            self.frames = iter(frames)
+
+        def isOpened(self):
+            return True
+
+        def get(self, prop):
+            if prop == cv2.CAP_PROP_FPS:
+                return 10.0
+            if prop == cv2.CAP_PROP_FRAME_COUNT:
+                return float("nan")
+            return 0
+
+        def read(self):
+            try:
+                return True, next(self.frames)
+            except StopIteration:
+                return False, None
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(video, "_capture", lambda path: FakeCapture())
+    output = tmp_path / "output.ser"
+
+    dimensions = video.crop_video_file(tmp_path / "input.avi", output, margin=0)
+
+    header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert dimensions == (50, 30)
+    assert header.frame_count == 2

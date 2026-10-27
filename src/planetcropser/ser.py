@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import struct
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
 
 import numpy as np
 
@@ -48,7 +49,10 @@ class SerHeader:
 def parse_header(raw: bytes) -> SerHeader:
     if len(raw) != HEADER_SIZE:
         raise ValueError(f"SER header must be {HEADER_SIZE} bytes, got {len(raw)}")
-    read_u32 = lambda offset: struct.unpack_from("<I", raw, offset)[0]
+
+    def read_u32(offset: int) -> int:
+        return struct.unpack_from("<I", raw, offset)[0]
+
     header = SerHeader(
         raw=raw,
         color_id=read_u32(18),

@@ -154,3 +154,17 @@ def test_video_input_routes_to_video_processor(monkeypatch, tmp_path):
     assert captured["output"] == str(tmp_path / "saturn_cropped.ser")
     assert captured["min_size"] == 4
     assert captured["max_size"] is None
+
+
+@pytest.mark.parametrize("value", ["-1", "-0.5", "nan", "inf"])
+def test_margin_must_be_finite_and_non_negative(monkeypatch, tmp_path, value):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "input.ser"), "--margin", value],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import math
-import logging
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 
 import numpy as np
 from tqdm import tqdm
@@ -22,8 +21,6 @@ from .ser import (
     swap_pixel_endianness,
 )
 
-logger = logging.getLogger(__name__)
-
 
 def _crop(frame: bytes, header: SerHeader, center: Detection, size: int | tuple[int, int]) -> bytes:
     image = decode_frame(frame, header)
@@ -37,8 +34,8 @@ def _crop_array(
     align_to_even: bool = False,
 ) -> np.ndarray:
     crop_width, crop_height = (size, size) if isinstance(size, int) else size
-    x0 = int(round(center.x - crop_width / 2))
-    y0 = int(round(center.y - crop_height / 2))
+    x0 = round(center.x - crop_width / 2)
+    y0 = round(center.y - crop_height / 2)
     if align_to_even:
         x0 -= x0 % 2
         y0 -= y0 % 2
@@ -72,7 +69,7 @@ def crop_ser_file(
     destination_path = Path(destination)
     if source_path.resolve() == destination_path.resolve():
         raise ValueError("Input and output paths must be different")
-    if margin < 0:
+    if not math.isfinite(margin) or margin < 0:
         raise ValueError("Margin must be non-negative")
     if min_size < 2 or (max_size is not None and max_size < min_size):
         raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
@@ -106,11 +103,11 @@ def crop_ser_file(
         raise ValueError("No planetary disk detected in any frame")
     trailing = _filter_frame_timestamps(trailing, header.frame_count, retained_indices)
 
-    crop_width = int(
-        math.ceil(max(disks[index].width for index in retained_indices) * (1 + margin))
+    crop_width = math.ceil(
+        max(disks[index].width for index in retained_indices) * (1 + margin)
     )
-    crop_height = int(
-        math.ceil(max(disks[index].height for index in retained_indices) * (1 + margin))
+    crop_height = math.ceil(
+        max(disks[index].height for index in retained_indices) * (1 + margin)
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)

@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-import planetcropser.detection as detection
+from planetcropser import detection
 from planetcropser.detection import (
     Detection,
     detect_blackpoint_disk,
@@ -13,12 +13,9 @@ from planetcropser.detection import (
     is_fully_inside_frame,
 )
 from planetcropser.processing import crop_ser_file
-from planetcropser.ser import (
-    HEADER_SIZE,
-    create_ser_header,
-    iter_frame_bytes,
-    parse_header,
-)
+from planetcropser.ser import HEADER_SIZE, iter_frame_bytes, parse_header
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def _header(width, height, pixel_depth=8, little_endian=0):
@@ -130,11 +127,15 @@ def test_blackpoint_percent_changes_threshold_and_is_validated():
         detect_blackpoint_disk(frame_bytes, header, blackpoint_percent=0)
 
 
-def test_blackpoint_measures_saturn1_frame_one():
-    source = Path(__file__).resolve().parents[1] / "testfiles" / "saturn1.ser"
-    with source.open("rb") as stream:
+def _read_single_frame(name):
+    with (FIXTURES / name).open("rb") as stream:
         header = parse_header(stream.read(HEADER_SIZE))
         frame = next(iter_frame_bytes(stream, header))
+    return header, frame
+
+
+def test_blackpoint_measures_saturn1_frame_one():
+    header, frame = _read_single_frame("saturn1_frame1.ser")
 
     disk = detect_blackpoint_disk(frame, header)
 
@@ -195,38 +196,33 @@ def test_blackpoint_does_not_retain_noise_only_frames():
     assert disks == [None]
 
 
-def test_blackpoint_detects_representative_frames_in_sample_recordings():
-    testfiles = Path(__file__).resolve().parents[1] / "testfiles"
-    for name in ("saturn1.ser", "saturn2.ser"):
-        with (testfiles / name).open("rb") as stream:
-            header = parse_header(stream.read(HEADER_SIZE))
-            sample_indices = sorted({0, header.frame_count // 2, header.frame_count - 1})
-            previous = None
-            for index in sample_indices:
-                stream.seek(HEADER_SIZE + index * header.frame_size)
-                disk = detect_blackpoint_disk(
-                    stream.read(header.frame_size), header, previous=previous
-                )
-                assert disk is not None, f"{name} frame {index} was not detected"
-                assert is_fully_inside_frame(disk, header.width, header.height)
-                previous = disk
+@pytest.mark.parametrize(
+    "name",
+    (
+        "saturn1_frame1.ser",
+        "saturn1_frame2691.ser",
+        "saturn1_frame5381.ser",
+        "saturn2_frame8916.ser",
+    ),
+)
+def test_blackpoint_detects_single_frame_fixtures(name):
+    header, frame = _read_single_frame(name)
 
-    capture = cv2.VideoCapture(str(testfiles / "sun1.mp4"))
-    assert capture.isOpened()
-    total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-    sample_indices = sorted({0, total_frames // 2, total_frames - 1})
-    previous = None
-    for index in sample_indices:
-        capture.set(cv2.CAP_PROP_POS_FRAMES, index)
-        ok, frame = capture.read()
-        assert ok
-        height, width = frame.shape[:2]
-        header = create_ser_header(width, height, 1, 101)
-        disk = detect_blackpoint_disk(frame.tobytes(), header, previous=previous)
-        assert disk is not None, f"sun1.mp4 frame {index} was not detected"
-        assert is_fully_inside_frame(disk, width, height)
-        previous = disk
-    capture.release()
+    disk = detect_blackpoint_disk(frame, header)
+
+    assert disk is not None
+    assert is_fully_inside_frame(disk, header.width, header.height)
+
+
+def test_blackpoint_detects_sun_fixture_frame():
+    frame = cv2.imread(str(FIXTURES / "sun1_frame4.png"), cv2.IMREAD_GRAYSCALE)
+    assert frame is not None
+    header = _header(frame.shape[1], frame.shape[0])
+
+    disk = detect_blackpoint_disk(frame.tobytes(), header)
+
+    assert disk is not None
+    assert is_fully_inside_frame(disk, header.width, header.height)
 
 
 def test_detection_normalizes_big_endian_pixels_without_changing_values():

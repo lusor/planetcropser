@@ -2,8 +2,9 @@ import struct
 
 import cv2
 import numpy as np
+import pytest
 
-import planetcropser.detection as detection
+from planetcropser import detection
 from planetcropser.detection import Detection
 from planetcropser.processing import crop_ser_file
 from planetcropser.ser import HEADER_SIZE, parse_header
@@ -178,3 +179,22 @@ def test_ser_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monke
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
     assert "Dropping SER frame 2: planet or rings are clipped" in caplog.text
+
+
+def test_ser_raises_clear_error_when_no_frames_are_detected(tmp_path):
+    source = tmp_path / "blank.ser"
+    output = tmp_path / "blank-cropped.ser"
+    _write_ser(source, [np.zeros((40, 40), dtype=np.uint8)], 40, 40)
+
+    with pytest.raises(ValueError, match="No planetary disk detected in any frame"):
+        crop_ser_file(source, output)
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("margin", [float("nan"), float("inf"), -0.1])
+def test_ser_rejects_invalid_margin(tmp_path, margin):
+    with pytest.raises(ValueError, match="Margin"):
+        crop_ser_file(
+            tmp_path / "missing.ser", tmp_path / "output.ser", margin=margin
+        )
