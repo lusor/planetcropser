@@ -7,12 +7,11 @@ import logging
 import os
 from pathlib import Path
 import tempfile
-from typing import Literal
 
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Disk, detect_file_frames
+from .detection import Detection, detect_file_frames
 from .ser import (
     HEADER_SIZE,
     SerHeader,
@@ -26,14 +25,14 @@ from .ser import (
 logger = logging.getLogger(__name__)
 
 
-def _crop(frame: bytes, header: SerHeader, center: Disk, size: int | tuple[int, int]) -> bytes:
+def _crop(frame: bytes, header: SerHeader, center: Detection, size: int | tuple[int, int]) -> bytes:
     image = decode_frame(frame, header)
     return _crop_array(image, center, size, header.color_id in (8, 9, 10, 11)).tobytes()
 
 
 def _crop_array(
     image: np.ndarray,
-    center: Disk,
+    center: Detection,
     size: int | tuple[int, int],
     align_to_even: bool = False,
 ) -> np.ndarray:
@@ -64,9 +63,8 @@ def crop_ser_file(
     destination: str | Path,
     *,
     margin: float = 0.5,
-    min_radius: int = 2,
-    max_radius: int | None = None,
-    strategy: Literal["blackpoint", "box", "bright", "circle"] = "blackpoint",
+    min_size: int = 4,
+    max_size: int | None = None,
     blackpoint_percent: float = 10.0,
     swap_endianness: bool = False,
 ) -> tuple[int, int]:
@@ -76,8 +74,8 @@ def crop_ser_file(
         raise ValueError("Input and output paths must be different")
     if margin < 0:
         raise ValueError("Margin must be non-negative")
-    if min_radius < 2 or (max_radius is not None and max_radius < min_radius):
-        raise ValueError("Radius limits must satisfy 2 <= min_radius <= max_radius")
+    if min_size < 2 or (max_size is not None and max_size < min_size):
+        raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
 
@@ -92,17 +90,15 @@ def crop_ser_file(
             input_file.seek(HEADER_SIZE)
             yield from iter_frame_bytes(input_file, header)
 
-        disks, clipped_frames, strategy = detect_file_frames(
+        disks, _ = detect_file_frames(
             frame_factory,
             header,
             frame_count=header.frame_count,
-            min_radius=min_radius,
-            max_radius=max_radius,
-            strategy=strategy,
+            min_size=min_size,
+            max_size=max_size,
             blackpoint_percent=blackpoint_percent,
             frame_label="SER",
         )
-        logger.info("Using %s strategy for %s", strategy, source_path.name)
         trailing = input_file.read()
 
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
@@ -111,10 +107,10 @@ def crop_ser_file(
     trailing = _filter_frame_timestamps(trailing, header.frame_count, retained_indices)
 
     crop_width = int(
-        math.ceil(max(disks[index].crop_width for index in retained_indices) * (1 + margin))
+        math.ceil(max(disks[index].width for index in retained_indices) * (1 + margin))
     )
     crop_height = int(
-        math.ceil(max(disks[index].crop_height for index in retained_indices) * (1 + margin))
+        math.ceil(max(disks[index].height for index in retained_indices) * (1 + margin))
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)

@@ -9,7 +9,7 @@ from .processing import crop_ser_file
 from .video import crop_video_file
 
 
-def _radius(value: str) -> int:
+def _size(value: str) -> int:
     parsed = int(value)
     if parsed < 2:
         raise argparse.ArgumentTypeError("must be at least 2 pixels")
@@ -37,15 +37,18 @@ def main() -> int:
         "--margin",
         type=float,
         default=0.5,
-        help="crop margin as a fraction of radius (default: 0.5)",
+        help="crop margin as a fraction of the detected box size (default: 0.5)",
     )
-    parser.add_argument("--min-radius", type=_radius, default=2)
-    parser.add_argument("--max-radius", type=_radius)
     parser.add_argument(
-        "--strategy",
-        choices=("blackpoint", "box", "bright", "circle"),
-        default="blackpoint",
-        help="detector to use for the entire file (default: blackpoint)",
+        "--min-size",
+        type=_size,
+        default=4,
+        help="minimum detected box dimension in pixels (default: 4)",
+    )
+    parser.add_argument(
+        "--max-size",
+        type=_size,
+        help="maximum detected box dimension in pixels",
     )
     parser.add_argument(
         "--blackpoint-percent",
@@ -71,9 +74,8 @@ def main() -> int:
     try:
         options = {
             "margin": args.margin,
-            "min_radius": args.min_radius,
-            "max_radius": args.max_radius,
-            "strategy": args.strategy,
+            "min_size": args.min_size,
+            "max_size": args.max_size,
             "blackpoint_percent": args.blackpoint_percent,
         }
         if is_ser_input:
