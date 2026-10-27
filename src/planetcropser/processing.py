@@ -12,7 +12,7 @@ from typing import Literal
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Disk, detect_file_frames, fill_missing_disks
+from .detection import Disk, detect_file_frames
 from .ser import (
     HEADER_SIZE,
     SerHeader,
@@ -57,36 +57,6 @@ def _crop_array(
         target_x0 : target_x0 + source_x1 - source_x0,
     ] = image[source_y0:source_y1, source_x0:source_x1]
     return cropped
-
-
-def _smooth(disks: list[Disk], window_size: int = 7) -> list[Disk]:
-    half = window_size // 2
-    result = []
-    for index in range(len(disks)):
-        window = disks[max(0, index - half) : index + half + 1]
-        result.append(
-            Disk(
-                float(np.median([item.x for item in window])),
-                float(np.median([item.y for item in window])),
-                float(np.median([item.radius for item in window])),
-                (
-                    float(np.median([item.crop_radius for item in window if item.extent is not None]))
-                    if any(item.extent is not None for item in window)
-                    else None
-                ),
-                box_width=(
-                    float(np.median([item.box_width for item in window if item.box_width is not None]))
-                    if any(item.box_width is not None for item in window)
-                    else None
-                ),
-                box_height=(
-                    float(np.median([item.box_height for item in window if item.box_height is not None]))
-                    if any(item.box_height is not None for item in window)
-                    else None
-                ),
-            )
-        )
-    return result
 
 
 def crop_ser_file(
@@ -134,7 +104,6 @@ def crop_ser_file(
         )
         logger.info("Using %s strategy for %s", strategy, source_path.name)
         trailing = input_file.read()
-        tracked = _smooth(fill_missing_disks(disks))
 
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
     if not retained_indices:
@@ -169,11 +138,10 @@ def crop_ser_file(
                     desc="Writing SER",
                     unit="frame",
                 ) as progress:
-                    for index, (frame, disk) in enumerate(
-                        zip(iter_frame_bytes(input_file, header), tracked)
-                    ):
-                        if disks[index] is not None:
-                            output_file.write(_crop(frame, header, tracked[index], crop_size))
+                    for index, frame in enumerate(iter_frame_bytes(input_file, header)):
+                        disk = disks[index]
+                        if disk is not None:
+                            output_file.write(_crop(frame, header, disk, crop_size))
                         progress.update(1)
                 output_file.write(trailing)
         os.replace(temporary_path, destination_path)

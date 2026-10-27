@@ -1,4 +1,5 @@
 import struct
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -6,7 +7,7 @@ import pytest
 
 import planetcropser.detection as detection
 from planetcropser.detection import Disk
-from planetcropser.ser import HEADER_SIZE, parse_header
+from planetcropser.ser import HEADER_SIZE, decode_frame, parse_header
 from planetcropser.video import crop_video_file
 
 
@@ -70,6 +71,24 @@ def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, mon
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
     assert "Dropping video frame 2: planet or rings are clipped" in caplog.text
+
+
+def test_zero_margin_crop_keeps_sun1_frame_four_inside(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "testfiles" / "sun1.mp4"
+    output = tmp_path / "sun1.ser"
+
+    dimensions = crop_video_file(source, output, margin=0)
+
+    result = output.read_bytes()
+    header = parse_header(result[:HEADER_SIZE])
+    offset = HEADER_SIZE + 3 * header.frame_size
+    frame = decode_frame(result[offset : offset + header.frame_size], header)
+    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+    mask = gray > gray.max() * 0.1
+    _, xs = np.nonzero(mask)
+
+    assert xs.min() > 0
+    assert xs.max() < dimensions[0] - 1
 
 
 def test_video_default_strategy_preserves_rectangular_object_dimensions(tmp_path):

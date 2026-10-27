@@ -14,8 +14,8 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Disk, detect_file_frames, fill_missing_disks
-from .processing import _crop_array, _smooth
+from .detection import detect_file_frames
+from .processing import _crop_array
 from .ser import SerHeader, create_ser_header
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,6 @@ def crop_video_file(
     logger.info("Using %s strategy for %s", strategy, source_path.name)
     frame_count = len(disks)
 
-    tracked = _smooth(fill_missing_disks(disks))
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
     output_frame_count = len(retained_indices)
 
@@ -165,8 +164,9 @@ def crop_video_file(
                             input_header.color_id,
                         ):
                             raise ValueError("Video frame dimensions or color format changed during decoding")
-                        if disks[source_index] is not None:
-                            cropped = _crop_array(frame, tracked[source_index], crop_size)
+                        disk = disks[source_index]
+                        if disk is not None:
+                            cropped = _crop_array(frame, disk, crop_size)
                             output_file.write(cropped.tobytes())
                         source_index += 1
                         progress.update(1)

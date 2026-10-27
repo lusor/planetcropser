@@ -13,7 +13,7 @@ from planetcropser.detection import (
     detect_file_frames,
     is_fully_inside_frame,
 )
-from planetcropser.processing import _smooth, crop_ser_file
+from planetcropser.processing import crop_ser_file
 from planetcropser.ser import (
     HEADER_SIZE,
     create_ser_header,
@@ -116,15 +116,6 @@ def test_visibility_rejects_clipped_globe_or_ring_but_not_margin():
     assert not is_fully_inside_frame(clipped_globe, 100, 100)
     assert is_fully_inside_frame(complete_elliptical_ring, 100, 100)
     assert not is_fully_inside_frame(clipped_ring, 100, 100)
-
-
-def test_center_smoothing_suppresses_isolated_detection_jump():
-    detections = [Disk(x, 50, 20) for x in (40, 41, 40, 180, 42, 41, 40)]
-
-    smoothed = _smooth(detections)
-
-    assert smoothed[3].x == 41
-    assert max(abs(smoothed[index].x - smoothed[index - 1].x) for index in range(1, 7)) < 2
 
 
 def test_detects_disk_from_a_crescent_arc():

@@ -507,37 +507,3 @@ def detect_file_frames(
         if close is not None:
             close()
     return disks, clipped_frames, strategy_name
-
-
-def fill_missing_disks(disks: list[Disk | None]) -> list[Disk]:
-    known = [index for index, disk in enumerate(disks) if disk is not None]
-    if not known:
-        raise ValueError("No planetary disk detected in any frame")
-    result: list[Disk] = []
-    for index, disk in enumerate(disks):
-        if disk is not None:
-            result.append(disk)
-            continue
-        before = max((item for item in known if item < index), default=None)
-        after = min((item for item in known if item > index), default=None)
-        if before is None:
-            result.append(disks[after])
-        elif after is None:
-            result.append(disks[before])
-        else:
-            left = disks[before]
-            right = disks[after]
-            fraction = (index - before) / (after - before)
-            result.append(
-                Disk(
-                    left.x + (right.x - left.x) * fraction,
-                    left.y + (right.y - left.y) * fraction,
-                    left.radius + (right.radius - left.radius) * fraction,
-                    (
-                        left.crop_radius + (right.crop_radius - left.crop_radius) * fraction
-                        if left.extent is not None or right.extent is not None
-                        else None
-                    ),
-                )
-            )
-    return result
