@@ -78,7 +78,7 @@ def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, mon
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
-    assert "Dropping video frame 2: planet or rings are clipped" in caplog.text
+    assert "Dropping video frame 2: detected box is clipped" in caplog.text
 
 
 def test_zero_margin_video_centers_each_frame_on_its_own_detection(tmp_path):

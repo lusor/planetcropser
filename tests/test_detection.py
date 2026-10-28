@@ -297,6 +297,49 @@ def test_detection_normalizes_big_endian_pixels_without_changing_values():
     assert little_disk == big_disk
 
 
+def test_detection_logs_specific_drop_reasons(caplog):
+    header = _header(160, 160)
+
+    def run(frames, **kwargs):
+        caplog.clear()
+        detect_file_frames(
+            lambda: (frame.tobytes() for frame in frames),
+            header,
+            frame_count=len(frames),
+            **kwargs,
+        )
+        return caplog.text
+
+    def disk(radius, center=(80, 80)):
+        frame = np.zeros((160, 160), dtype=np.uint8)
+        cv2.circle(frame, center, radius, 220, -1)
+        return frame
+
+    assert "frame has no nonzero pixels" in run(
+        [np.zeros((160, 160), dtype=np.uint8)]
+    )
+
+    ambiguous = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(ambiguous, (50, 80), 20, 220, -1)
+    cv2.circle(ambiguous, (110, 80), 20, 220, -1)
+    assert "two bright components have comparable area" in run([ambiguous])
+
+    block = np.zeros((160, 160), dtype=np.uint8)
+    cv2.rectangle(block, (70, 70), (89, 89), 220, -1)
+    assert "smaller than the minimum dimension (30 px)" in run(
+        [block], min_size=30
+    )
+    assert "larger than the maximum dimension (5 px)" in run([block], max_size=5)
+
+    assert "detected box moved 70.0 px from the previous box (limit 41.0 px)" in run(
+        [disk(20, (50, 80)), disk(20, (120, 80))]
+    )
+    assert (
+        "detected box size changed from 41 to 49 px (+19.5%, limit ±15%)"
+        in run([disk(20), disk(24)])
+    )
+
+
 def test_detection_pipeline_uses_blackpoint_detector_for_every_frame(monkeypatch):
     seen = []
 

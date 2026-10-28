@@ -192,7 +192,7 @@ def test_ser_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monke
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
-    assert "Dropping SER frame 2: planet or rings are clipped" in caplog.text
+    assert "Dropping SER frame 2: detected box is clipped" in caplog.text
 
 
 def test_ser_raises_clear_error_when_no_frames_are_detected(tmp_path):
