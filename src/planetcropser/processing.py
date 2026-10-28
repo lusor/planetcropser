@@ -64,6 +64,7 @@ def crop_ser_file(
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
     size_change_percent: float = 15.0,
+    keep_all: bool = False,
     swap_endianness: bool = False,
     square: bool = False,
 ) -> tuple[int, int]:
@@ -99,6 +100,7 @@ def crop_ser_file(
             max_size=max_size,
             blackpoint_percent=blackpoint_percent,
             size_change_percent=size_change_percent,
+            keep_all=keep_all,
             frame_label="SER",
         )
         trailing = input_file.read()
@@ -106,13 +108,18 @@ def crop_ser_file(
     retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
     if not retained_indices:
         raise ValueError("No planetary disk detected in any frame")
+    valid_indices = [
+        index for index in retained_indices if not disks[index].estimated
+    ]
+    if not valid_indices:
+        raise ValueError("No planetary disk detected in any frame")
     trailing = _filter_frame_timestamps(trailing, header.frame_count, retained_indices)
 
     crop_width = math.ceil(
-        max(disks[index].width for index in retained_indices) * (1 + margin)
+        max(disks[index].width for index in valid_indices) * (1 + margin)
     )
     crop_height = math.ceil(
-        max(disks[index].height for index in retained_indices) * (1 + margin)
+        max(disks[index].height for index in valid_indices) * (1 + margin)
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)

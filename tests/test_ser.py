@@ -172,6 +172,44 @@ def test_ser_drops_unrecognized_frame_and_keeps_matching_timestamps(tmp_path, ca
     assert "Dropping SER frame 2" in caplog.text
 
 
+def test_ser_keep_all_retains_blank_frames_and_timestamps(tmp_path, caplog):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    planet = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(planet, (80, 80), 30, 230, -1)
+    blank = np.zeros_like(planet)
+    timestamps = struct.pack("<QQQ", 100, 200, 300)
+    _write_ser(source, [planet, blank, planet], 160, 160, timestamps)
+
+    crop_ser_file(source, output, margin=0, keep_all=True)
+
+    result = output.read_bytes()
+    output_header = parse_header(result[:HEADER_SIZE])
+    timestamp_offset = HEADER_SIZE + output_header.frame_size * output_header.frame_count
+    output_timestamps = struct.unpack_from("<3Q", result, timestamp_offset)
+    assert output_header.frame_count == 3
+    assert output_timestamps == (100, 200, 300)
+    assert "Keeping SER frame 2: frame has no nonzero pixels" in caplog.text
+
+
+def test_ser_keep_all_sizes_crop_from_valid_detections_only(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    planet = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(planet, (80, 80), 20, 230, -1)
+    oversized = np.zeros_like(planet)
+    cv2.rectangle(oversized, (30, 30), (129, 129), 230, -1)
+    _write_ser(source, [planet, oversized], 160, 160)
+
+    dimensions = crop_ser_file(
+        source, output, margin=0, max_size=50, keep_all=True
+    )
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert dimensions == (41, 41)
+    assert output_header.frame_count == 2
+
+
 def test_ser_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monkeypatch):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"

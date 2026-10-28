@@ -23,6 +23,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     assert captured["output"] == str(tmp_path / "saturn.raw_cropped.ser")
     assert captured["blackpoint_percent"] == 10
     assert captured["size_change_percent"] == 15
+    assert captured["keep_all"] is False
     assert captured["margin"] == 0.5
     assert captured["min_size"] == 4
     assert captured["max_size"] is None
@@ -60,6 +61,23 @@ def test_swap_endianness_option_is_rejected_for_video(monkeypatch, tmp_path):
         cli.main()
 
     assert exc_info.value.code == 2
+
+
+def test_keep_all_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--keep-all"]
+    )
+
+    assert cli.main() == 0
+    assert captured["keep_all"] is True
 
 
 def test_square_option_is_passed_to_ser_processor(monkeypatch, tmp_path):

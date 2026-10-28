@@ -64,11 +64,18 @@ size may change from one frame to the next in either direction (default: 15%):
 planetcropser input.ser --blackpoint-percent 7.5
 planetcropser input.ser --min-size 20 --max-size 500
 planetcropser input.ser --size-change-percent 20
+planetcropser input.ser --keep-all
 planetcropser input.ser --square
 planetcropser input.mp4
 ```
 
-If detection misses a frame, that frame is dropped and logged.
+If detection misses a frame, that frame is dropped and logged. Pass
+`--keep-all` to keep every frame instead: clipped frames use their detected
+clipped box, frames with a usable rejected candidate use that candidate, and
+other frames reuse the previous valid box (or the first valid box for leading
+frames). Frames rejected for exceeding `--max-size` or changing size too much
+reuse the previous/first valid box size centered on the detected box center.
+Crop dimensions are still calculated only from fully valid detections.
 
 For 16-bit SER input, the header byte-order flag is used to read pixel samples
 (`0` means little-endian and `1` means big-endian). If that flag is incorrect,

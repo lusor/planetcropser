@@ -77,6 +77,11 @@ def main() -> int:
         help="maximum frame-to-frame box size change in either direction (default: 15)",
     )
     parser.add_argument(
+        "--keep-all",
+        action="store_true",
+        help="keep every frame, using fallback detections for rejected frames",
+    )
+    parser.add_argument(
         "--square",
         action="store_true",
         help="crop a square using the larger detected width or height",
@@ -113,6 +118,7 @@ def main() -> int:
             "max_size": args.max_size,
             "blackpoint_percent": args.blackpoint_percent,
             "size_change_percent": args.size_change_percent,
+            "keep_all": args.keep_all,
             "square": args.square,
         }
         if is_ser_input:

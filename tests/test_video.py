@@ -54,6 +54,37 @@ def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
     assert "Dropping video frame 2" in caplog.text
 
 
+def test_video_keep_all_retains_unrecognized_frames(tmp_path, caplog):
+    source = tmp_path / "keep-all.avi"
+    output = tmp_path / "keep-all.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (240, 160))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for frame_index in range(3):
+        frame = np.zeros((160, 240, 3), dtype=np.uint8)
+        if frame_index != 1:
+            cv2.ellipse(frame, (120, 80), (58, 20), 0, 0, 360, (150, 150, 150), 4)
+            cv2.circle(frame, (120, 80), 18, (230, 230, 230), -1)
+        writer.write(frame)
+    writer.release()
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip("OpenCV cannot decode AVI in this environment")
+
+    crop_video_file(source, output, margin=1.0, keep_all=True)
+
+    result = output.read_bytes()
+    header = parse_header(result[:HEADER_SIZE])
+    timestamp_offset = HEADER_SIZE + header.frame_size * header.frame_count
+    timestamps = struct.unpack_from("<3Q", result, timestamp_offset)
+    assert header.frame_count == 3
+    assert timestamps[1] - timestamps[0] == 1_000_000
+    assert timestamps[2] - timestamps[1] == 1_000_000
+    assert "Keeping video frame 2: frame has no nonzero pixels" in caplog.text
+
+
 def test_video_drops_detected_planet_clipped_by_frame_edge(tmp_path, caplog, monkeypatch):
     source = tmp_path / "clipped.avi"
     output = tmp_path / "clipped.ser"

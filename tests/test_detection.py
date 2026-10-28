@@ -32,6 +32,11 @@ def _header(width, height, pixel_depth=8, little_endian=0):
         struct.pack_into("<I", raw, offset, value)
     return parse_header(bytes(raw))
 
+def _disk_frame(radius, center=(80, 80), width=160, height=160):
+    frame = np.zeros((height, width), dtype=np.uint8)
+    cv2.circle(frame, center, radius, 220, -1)
+    return frame
+
 
 def test_blackpoint_detects_single_bright_object():
     frame = np.zeros((160, 160), dtype=np.uint8)
@@ -329,6 +334,174 @@ def test_detection_logs_specific_drop_reasons(caplog):
         "detected box size changed from 41 to 49 px (+19.5%, limit ±15%)"
         in run([disk(20), disk(24)])
     )
+
+
+def test_keep_all_uses_previous_or_first_valid_box_when_no_candidate():
+    header = _header(160, 160)
+    valid = _disk_frame(20)
+    blank = np.zeros_like(valid)
+    valid_detection = detect_blackpoint_disk(valid.tobytes(), header)
+    assert valid_detection is not None
+
+    def run(frames):
+        disks, _ = detect_file_frames(
+            lambda: (frame.tobytes() for frame in frames),
+            header,
+            frame_count=len(frames),
+            keep_all=True,
+        )
+        return disks
+
+    trailing = run([valid, blank])[1]
+    assert trailing is not None and trailing.estimated
+    assert (trailing.x, trailing.y, trailing.width, trailing.height) == (
+        valid_detection.x,
+        valid_detection.y,
+        valid_detection.width,
+        valid_detection.height,
+    )
+
+    leading = run([blank, valid])[0]
+    assert leading is not None and leading.estimated
+    first_valid = run([blank, valid])[1]
+    assert first_valid is not None
+    assert (leading.x, leading.y, leading.width, leading.height) == (
+        first_valid.x,
+        first_valid.y,
+        first_valid.width,
+        first_valid.height,
+    )
+
+
+def test_keep_all_uses_best_candidate_for_below_area_and_ambiguous_frames():
+    header = _header(160, 160)
+    valid = _disk_frame(20)
+
+    below_area = np.zeros_like(valid)
+    cv2.rectangle(below_area, (10, 10), (14, 14), 220, -1)
+    cv2.rectangle(below_area, (50, 50), (56, 56), 220, -1)
+
+    ambiguous = np.zeros_like(valid)
+    cv2.rectangle(ambiguous, (10, 10), (50, 50), 220, -1)
+    cv2.rectangle(ambiguous, (90, 10), (130, 50), 220, -1)
+
+    def run(frame, **kwargs):
+        disks, _ = detect_file_frames(
+            lambda: (item.tobytes() for item in (valid, frame)),
+            header,
+            frame_count=2,
+            keep_all=True,
+            **kwargs,
+        )
+        return disks[1]
+
+    best_below_area = run(below_area, min_size=20)
+    assert best_below_area is not None and best_below_area.estimated
+    assert (best_below_area.width, best_below_area.height) == (7, 7)
+    assert (best_below_area.x, best_below_area.y) == (53.5, 53.5)
+
+    best_ambiguous = run(ambiguous)
+    assert best_ambiguous is not None and best_ambiguous.estimated
+    assert (best_ambiguous.width, best_ambiguous.height) == (41, 41)
+    assert (best_ambiguous.x, best_ambiguous.y) == (30.5, 30.5)
+
+
+def test_keep_all_uses_candidate_box_for_small_and_clipped_frames():
+    header = _header(160, 160)
+    valid = _disk_frame(20)
+
+    small = np.zeros_like(valid)
+    cv2.rectangle(small, (70, 70), (89, 89), 220, -1)
+
+    clipped = np.zeros_like(valid)
+    cv2.rectangle(clipped, (0, 60), (40, 100), 220, -1)
+
+    def run(frame, **kwargs):
+        disks, _ = detect_file_frames(
+            lambda: (item.tobytes() for item in (valid, frame)),
+            header,
+            frame_count=2,
+            keep_all=True,
+            **kwargs,
+        )
+        return disks[1]
+
+    small_box = run(small, min_size=30)
+    assert small_box is not None and small_box.estimated
+    assert (small_box.x, small_box.y, small_box.width, small_box.height) == (
+        80.0,
+        80.0,
+        20.0,
+        20.0,
+    )
+
+    clipped_box = run(clipped)
+    assert clipped_box is not None and clipped_box.estimated and clipped_box.clipped
+    assert (clipped_box.x, clipped_box.y, clipped_box.width, clipped_box.height) == (
+        20.5,
+        80.5,
+        41.0,
+        41.0,
+    )
+
+
+def test_keep_all_uses_valid_box_size_centered_on_candidate_center():
+    header = _header(160, 160)
+    valid = _disk_frame(20)
+    valid_detection = detect_blackpoint_disk(valid.tobytes(), header)
+    assert valid_detection is not None
+
+    too_large = np.zeros_like(valid)
+    cv2.rectangle(too_large, (50, 70), (109, 79), 220, -1)
+    changed = _disk_frame(30)
+
+    def run(frames, **kwargs):
+        disks, _ = detect_file_frames(
+            lambda: (frame.tobytes() for frame in frames),
+            header,
+            frame_count=len(frames),
+            keep_all=True,
+            **kwargs,
+        )
+        return disks
+
+    large_box = run([valid, too_large], max_size=50)[1]
+    assert large_box is not None and large_box.estimated
+    assert (large_box.width, large_box.height) == (
+        valid_detection.width,
+        valid_detection.height,
+    )
+    assert (large_box.x, large_box.y) == (80.0, 75.0)
+
+    leading_large_box = run([too_large, valid], max_size=50)[0]
+    assert leading_large_box is not None and leading_large_box.estimated
+    assert (leading_large_box.width, leading_large_box.height) == (
+        valid_detection.width,
+        valid_detection.height,
+    )
+    assert (leading_large_box.x, leading_large_box.y) == (80.0, 75.0)
+
+    changed_box = run([valid, changed])[1]
+    assert changed_box is not None and changed_box.estimated
+    assert (changed_box.width, changed_box.height) == (
+        valid_detection.width,
+        valid_detection.height,
+    )
+    assert (changed_box.x, changed_box.y) == (80.5, 80.5)
+
+
+def test_keep_all_still_returns_no_detection_when_nothing_is_valid():
+    header = _header(160, 160)
+    blank = np.zeros((160, 160), dtype=np.uint8)
+
+    disks, _ = detect_file_frames(
+        lambda: iter((blank.tobytes(),)),
+        header,
+        frame_count=1,
+        keep_all=True,
+    )
+
+    assert disks == [None]
 
 
 def test_detection_pipeline_uses_blackpoint_detector_for_every_frame(monkeypatch):
