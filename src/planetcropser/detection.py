@@ -102,12 +102,6 @@ def _detect_box_from_mask(
             f"({max_size} px)"
         )
     if previous is not None:
-        separation = np.hypot(center_x - previous.x, center_y - previous.y)
-        if separation > previous.size:
-            return None, (
-                f"detected box moved {separation:.1f} px from the previous box "
-                f"(limit {previous.size:.1f} px)"
-            )
         change = size_change_percent / 100.0
         if (
             size < previous.size * (1.0 - change)

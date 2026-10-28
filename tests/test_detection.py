@@ -144,7 +144,7 @@ def test_blackpoint_measures_saturn1_frame_one():
     assert is_fully_inside_frame(disk, header.width, header.height)
 
 
-def test_blackpoint_rejects_ambiguous_components_and_unstable_tracks():
+def test_blackpoint_rejects_ambiguous_components_and_size_changes():
     ambiguous = np.zeros((120, 180), dtype=np.uint8)
     cv2.circle(ambiguous, (50, 60), 20, 220, -1)
     cv2.circle(ambiguous, (130, 60), 20, 220, -1)
@@ -160,12 +160,6 @@ def test_blackpoint_rejects_ambiguous_components_and_unstable_tracks():
     cv2.circle(changed_size, (80, 80), 45, 220, -1)
     assert detect_blackpoint_disk(
         changed_size.tobytes(), _header(160, 160), previous=previous
-    ) is None
-
-    jumped = np.zeros_like(frame)
-    cv2.circle(jumped, (145, 80), 20, 220, -1)
-    assert detect_blackpoint_disk(
-        jumped.tobytes(), _header(160, 160), previous=previous
     ) is None
 
 
@@ -331,9 +325,6 @@ def test_detection_logs_specific_drop_reasons(caplog):
     )
     assert "larger than the maximum dimension (5 px)" in run([block], max_size=5)
 
-    assert "detected box moved 70.0 px from the previous box (limit 41.0 px)" in run(
-        [disk(20, (50, 80)), disk(20, (120, 80))]
-    )
     assert (
         "detected box size changed from 41 to 49 px (+19.5%, limit ±15%)"
         in run([disk(20), disk(24)])
