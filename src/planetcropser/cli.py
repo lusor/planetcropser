@@ -32,7 +32,11 @@ def main() -> int:
         description="Detect and crop a planet, the Sun, or the Moon from SER or video input.",
     )
     parser.add_argument("input", help="input SER, AVI, MP4, or other OpenCV-readable video")
-    parser.add_argument("output", nargs="?", help="output SER file (default: <input>_cropped.ser)")
+    parser.add_argument(
+        "output",
+        nargs="?",
+        help="output file (default: <input>_cropped.ser, or the source extension with --source-format)",
+    )
     parser.add_argument(
         "--margin",
         type=float,
@@ -62,17 +66,27 @@ def main() -> int:
         help="crop a square using the larger detected width or height",
     )
     parser.add_argument(
+        "--source-format",
+        action="store_true",
+        help="write video input in its source container instead of SER",
+    )
+    parser.add_argument(
         "--swap-endianness",
         action="store_true",
         help="override an incorrect SER pixel byte-order flag",
     )
     args = parser.parse_args()
+    input_path = Path(args.input)
+    output_suffix = input_path.suffix if args.source_format else ".ser"
     output = args.output or str(
-        Path(args.input).with_name(f"{Path(args.input).stem}_cropped.ser")
+        input_path.with_name(f"{input_path.stem}_cropped{output_suffix}")
     )
-    if Path(output).suffix.lower() != ".ser":
+    if args.source_format:
+        if Path(output).suffix.lower() != input_path.suffix.lower():
+            parser.error("source-format output must use the source file extension")
+    elif Path(output).suffix.lower() != ".ser":
         parser.error("output file must use the .ser extension")
-    is_ser_input = Path(args.input).suffix.lower() == ".ser"
+    is_ser_input = input_path.suffix.lower() == ".ser"
     processor = crop_ser_file if is_ser_input else crop_video_file
     if args.swap_endianness and not is_ser_input:
         parser.error("--swap-endianness can only be used with SER input")
@@ -86,6 +100,8 @@ def main() -> int:
         }
         if is_ser_input:
             options["swap_endianness"] = args.swap_endianness
+        else:
+            options["source_format"] = args.source_format
         dimensions = processor(args.input, output, **options)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

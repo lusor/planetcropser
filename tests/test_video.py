@@ -1,3 +1,4 @@
+import os
 import struct
 
 import cv2
@@ -141,6 +142,74 @@ def test_video_default_detection_preserves_rectangular_object_dimensions(tmp_pat
     assert dimensions[0] > dimensions[1]
     assert output_header.width == dimensions[0]
     assert output_header.height == dimensions[1]
+
+
+def test_unsupported_source_codec_probe_is_quiet_and_falls_back(
+    tmp_path, monkeypatch, capfd
+):
+    source_fourcc = "hevc"
+
+    class FakeWriter:
+        def __init__(self, path, fourcc, fps, size, is_color):
+            self.fourcc = fourcc
+            self.opened = fourcc == cv2.VideoWriter_fourcc(*"mp4v")
+            if not self.opened:
+                os.write(2, b"OpenCV: noisy encoder failure\n")
+
+        def isOpened(self):
+            return self.opened
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(video.cv2, "VideoWriter", FakeWriter)
+
+    writer = video._open_video_writer(
+        tmp_path / "output.mp4", 10, (20, 20), source_fourcc, True
+    )
+
+    assert writer.isOpened()
+    assert writer.fourcc == cv2.VideoWriter_fourcc(*"mp4v")
+    assert capfd.readouterr().err == ""
+
+
+@pytest.mark.parametrize(("suffix", "codec"), [(".avi", "MJPG"), (".mp4", "mp4v")])
+def test_video_source_format_writes_readable_video_with_source_fps(
+    tmp_path, suffix, codec
+):
+    source = tmp_path / f"saturn{suffix}"
+    output = tmp_path / f"saturn-cropped{suffix}"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*codec), 10, (240, 160))
+    if not writer.isOpened():
+        pytest.skip(f"OpenCV {codec} writer is unavailable")
+    for frame_index in range(3):
+        frame = np.zeros((160, 240, 3), dtype=np.uint8)
+        if frame_index != 1:
+            cv2.ellipse(frame, (120, 80), (58, 20), 0, 0, 360, (150, 150, 150), 4)
+            cv2.circle(frame, (120, 80), 18, (230, 230, 230), -1)
+        writer.write(frame)
+    writer.release()
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip(f"OpenCV cannot decode {suffix} in this environment")
+
+    dimensions = crop_video_file(source, output, margin=1.0, source_format=True)
+
+    result = cv2.VideoCapture(str(output))
+    try:
+        assert result.isOpened()
+        assert result.get(cv2.CAP_PROP_FRAME_WIDTH) == dimensions[0]
+        assert result.get(cv2.CAP_PROP_FRAME_HEIGHT) == dimensions[1]
+        assert result.get(cv2.CAP_PROP_FPS) == pytest.approx(10.0)
+        frame_count = 0
+        while result.read()[0]:
+            frame_count += 1
+        assert frame_count == 2
+    finally:
+        result.release()
+    assert output.suffix == source.suffix
 
 
 def test_video_square_crop_uses_the_larger_dimension_for_both_axes(tmp_path):

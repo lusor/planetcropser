@@ -2,7 +2,8 @@
 
 PlanetCropSer finds a bright planet, the Sun, or the Moon in SER recordings and
 OpenCV-readable video files (including AVI and MP4), then writes a centered,
-fixed-size SER crop. Detection thresholds each frame above a percentage of its
+fixed-size crop to SER by default, or back to the source video format with
+`--source-format`. Detection thresholds each frame above a percentage of its
 brightest pixel and uses the dominant bright component's bounding box, without
 assuming a particular shape. The detector does not identify which body is in
 the recording.
@@ -11,9 +12,13 @@ Frames are cropped at their decoded pixel scale; they are never resized. For
 SER input, the original header is copied; width, height, and frame count are
 updated for the output. Source capture-time fields and timestamps for retained
 frames are preserved, while timestamp entries for dropped frames are removed.
-Other trailing bytes are retained. For video input, a new SER header and frame
-timestamps are created from the decoded frame format and nominal frame rate;
-container metadata and audio are not carried over. Targets clipped by the source
+Other trailing bytes are retained. For video input, the default output is a new
+SER header and frame timestamps created from the decoded frame format and nominal
+frame rate. With `--source-format`, cropped frames are encoded back into the
+source container using the source frame rate and, when OpenCV supports encoding
+it, the source codec. Video output dimensions are rounded up to even numbers for
+codec compatibility. OpenCV does not expose arbitrary container metadata, so
+other source metadata and audio are not carried over. Targets clipped by the source
 frame are dropped. Black padding is added only where the requested crop margin
 extends beyond the source frame while the target itself remains fully visible.
 
@@ -33,12 +38,16 @@ python -m pip install -e .
 planetcropser input.ser
 planetcropser input.avi
 planetcropser input.mp4 custom-output.ser
+planetcropser input.mp4 --source-format
 ```
 
 By default, this writes `input_cropped.ser` beside the input. You can supply a
-different `.ser` output path as the second argument. Video formats depend on
-the codecs available to OpenCV on your system. The CLI shows frame progress for
-detection and SER writing.
+different `.ser` output path as the second argument. With `--source-format`,
+video input is written as `input_cropped.<source extension>` instead, and an
+explicit output path must use the source extension. SER input remains SER, so
+its header metadata is still preserved. Video output depends on the codecs
+available to OpenCV on your system. The CLI shows frame progress for detection
+and output writing.
 
 Detection thresholds pixels above 10% of each frame's brightest pixel, then uses
 the dominant bright component's bounding box. It rejects ambiguous detections

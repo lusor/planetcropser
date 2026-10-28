@@ -174,6 +174,44 @@ def test_video_input_routes_to_video_processor(monkeypatch, tmp_path):
     assert captured["output"] == str(tmp_path / "saturn_cropped.ser")
     assert captured["min_size"] == 4
     assert captured["max_size"] is None
+    assert captured["source_format"] is False
+
+
+def test_source_format_default_output_uses_the_input_extension(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.mp4"
+    captured = {}
+
+    def fake_crop_video_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_video_file", fake_crop_video_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--source-format"]
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == str(tmp_path / "saturn_cropped.mp4")
+    assert captured["source_format"] is True
+
+
+def test_source_format_rejects_a_mismatched_output_extension(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path / "input.mp4"),
+            str(tmp_path / "output.ser"),
+            "--source-format",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
 
 
 @pytest.mark.parametrize("value", ["-1", "-0.5", "nan", "inf"])
