@@ -93,7 +93,7 @@ def test_zero_margin_video_centers_each_frame_on_its_own_detection(tmp_path):
         writer.write(frame)
     writer.release()
 
-    dimensions = crop_video_file(source, output, margin=0)
+    dimensions = crop_video_file(source, output, margin=0, size_change_percent=30)
 
     result = output.read_bytes()
     header = parse_header(result[:HEADER_SIZE])

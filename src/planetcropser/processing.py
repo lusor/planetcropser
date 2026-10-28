@@ -63,6 +63,7 @@ def crop_ser_file(
     min_size: int = 4,
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
+    size_change_percent: float = 15.0,
     swap_endianness: bool = False,
     square: bool = False,
 ) -> tuple[int, int]:
@@ -76,6 +77,8 @@ def crop_ser_file(
         raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
+        raise ValueError("Size change percent must be at least 0 and less than 100")
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
@@ -95,6 +98,7 @@ def crop_ser_file(
             min_size=min_size,
             max_size=max_size,
             blackpoint_percent=blackpoint_percent,
+            size_change_percent=size_change_percent,
             frame_label="SER",
         )
         trailing = input_file.read()

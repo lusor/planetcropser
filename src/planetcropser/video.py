@@ -164,6 +164,7 @@ def crop_video_file(
     min_size: int = 4,
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
+    size_change_percent: float = 15.0,
     square: bool = False,
     source_format: bool = False,
 ) -> tuple[int, int]:
@@ -179,6 +180,8 @@ def crop_video_file(
     _validate_options(margin, min_size, max_size)
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
+        raise ValueError("Size change percent must be at least 0 and less than 100")
 
     capture = _capture(source_path)
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -225,6 +228,7 @@ def crop_video_file(
         min_size=min_size,
         max_size=max_size,
         blackpoint_percent=blackpoint_percent,
+        size_change_percent=size_change_percent,
         frame_label="video",
     )
     frame_count = len(disks)

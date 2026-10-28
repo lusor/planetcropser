@@ -26,6 +26,16 @@ def _blackpoint_percent(value: str) -> float:
     return parsed
 
 
+def _size_change_percent(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number between 0 and 100") from exc
+    if not 0 <= parsed < 100:
+        raise argparse.ArgumentTypeError("must be at least 0 and less than 100")
+    return parsed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="planetcropser",
@@ -59,6 +69,12 @@ def main() -> int:
         type=_blackpoint_percent,
         default=10.0,
         help="blackpoint as a percentage of the brightest pixel (default: 10)",
+    )
+    parser.add_argument(
+        "--size-change-percent",
+        type=_size_change_percent,
+        default=15.0,
+        help="maximum frame-to-frame box size change in either direction (default: 15)",
     )
     parser.add_argument(
         "--square",
@@ -96,6 +112,7 @@ def main() -> int:
             "min_size": args.min_size,
             "max_size": args.max_size,
             "blackpoint_percent": args.blackpoint_percent,
+            "size_change_percent": args.size_change_percent,
             "square": args.square,
         }
         if is_ser_input:

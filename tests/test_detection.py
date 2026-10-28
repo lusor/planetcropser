@@ -180,6 +180,60 @@ def test_blackpoint_respects_size_limits():
     assert detect_blackpoint_disk(frame_bytes, header, min_size=30, max_size=50) is not None
 
 
+def test_blackpoint_respects_size_change_percent():
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+    previous = detect_blackpoint_disk(frame.tobytes(), _header(160, 160))
+    assert previous is not None
+
+    larger = np.zeros_like(frame)
+    cv2.circle(larger, (80, 80), 23, 220, -1)
+    assert detect_blackpoint_disk(
+        larger.tobytes(), _header(160, 160), previous=previous
+    ) is not None
+    assert detect_blackpoint_disk(
+        larger.tobytes(),
+        _header(160, 160),
+        previous=previous,
+        size_change_percent=10,
+    ) is None
+
+    much_larger = np.zeros_like(frame)
+    cv2.circle(much_larger, (80, 80), 24, 220, -1)
+    assert detect_blackpoint_disk(
+        much_larger.tobytes(), _header(160, 160), previous=previous
+    ) is None
+    assert detect_blackpoint_disk(
+        much_larger.tobytes(),
+        _header(160, 160),
+        previous=previous,
+        size_change_percent=20,
+    ) is not None
+
+    smaller = np.zeros_like(frame)
+    cv2.circle(smaller, (80, 80), 15, 220, -1)
+    assert detect_blackpoint_disk(
+        smaller.tobytes(), _header(160, 160), previous=previous
+    ) is None
+    assert detect_blackpoint_disk(
+        smaller.tobytes(),
+        _header(160, 160),
+        previous=previous,
+        size_change_percent=25,
+    ) is not None
+
+
+@pytest.mark.parametrize("value", [-1, 100, float("nan"), float("inf")])
+def test_size_change_percent_is_validated(value):
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+
+    with pytest.raises(ValueError):
+        detect_blackpoint_disk(
+            frame.tobytes(), _header(160, 160), size_change_percent=value
+        )
+
+
 def test_blackpoint_does_not_retain_noise_only_frames():
     rng = np.random.default_rng(42)
     frame = np.clip(

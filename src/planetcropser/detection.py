@@ -57,6 +57,7 @@ def _detect_box_from_mask(
     previous: Detection | None = None,
     min_size: int = 4,
     max_size: int | None = None,
+    size_change_percent: float = 15.0,
 ) -> Detection | None:
     count, _labels, stats, _ = cv2.connectedComponentsWithStats(
         mask.astype(np.uint8, copy=False), connectivity=8
@@ -88,7 +89,11 @@ def _detect_box_from_mask(
         separation = np.hypot(center_x - previous.x, center_y - previous.y)
         if separation > previous.size:
             return None
-        if size < previous.size * 0.5 or size > previous.size * 2.0:
+        change = size_change_percent / 100.0
+        if (
+            size < previous.size * (1.0 - change)
+            or size > previous.size * (1.0 + change)
+        ):
             return None
 
     clipped = (
@@ -113,17 +118,22 @@ def detect_blackpoint_disk(
     min_size: int = 4,
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
+    size_change_percent: float = 15.0,
 ) -> Detection | None:
     """Detect the dominant bright object above a percentage of frame maximum."""
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
+        raise ValueError("Size change percent must be at least 0 and less than 100")
     gray = _gray(frame, header)
     maximum = gray.max()
     if maximum <= 0:
         return None
     threshold = maximum * (blackpoint_percent / 100.0)
     mask = gray > threshold
-    return _detect_box_from_mask(mask, header, previous, min_size, max_size)
+    return _detect_box_from_mask(
+        mask, header, previous, min_size, max_size, size_change_percent
+    )
 
 
 def detect_file_frames(
@@ -134,12 +144,15 @@ def detect_file_frames(
     min_size: int = 4,
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
+    size_change_percent: float = 15.0,
     frame_label: str = "",
     progress_label: str = "Detecting target",
 ) -> tuple[list[Detection | None], list[bool]]:
     """Detect bright objects in every frame of a file."""
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
+        raise ValueError("Size change percent must be at least 0 and less than 100")
 
     detections: list[Detection | None] = []
     clipped_frames: list[bool] = []
@@ -160,6 +173,7 @@ def detect_file_frames(
                     min_size,
                     max_size,
                     blackpoint_percent,
+                    size_change_percent,
                 )
                 clipped = found is not None and not is_fully_inside_frame(
                     found, header.width, header.height

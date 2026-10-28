@@ -22,6 +22,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     assert captured["input"] == str(source)
     assert captured["output"] == str(tmp_path / "saturn.raw_cropped.ser")
     assert captured["blackpoint_percent"] == 10
+    assert captured["size_change_percent"] == 15
     assert captured["margin"] == 0.5
     assert captured["min_size"] == 4
     assert captured["max_size"] is None
@@ -118,6 +119,41 @@ def test_blackpoint_percent_can_be_selected_from_cli(monkeypatch, tmp_path):
 
     assert cli.main() == 0
     assert captured["blackpoint_percent"] == 7.5
+
+
+def test_size_change_percent_can_be_selected_from_cli(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--size-change-percent", "7.5"],
+    )
+
+    assert cli.main() == 0
+    assert captured["size_change_percent"] == 7.5
+
+
+@pytest.mark.parametrize("value", ["-1", "100", "nan", "inf"])
+def test_size_change_percent_must_be_at_least_zero_and_less_than_one_hundred(
+    monkeypatch, tmp_path, value
+):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "input.ser"), "--size-change-percent", value],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
 
 
 def test_size_limits_can_be_selected_from_cli(monkeypatch, tmp_path):
