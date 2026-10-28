@@ -26,6 +26,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     assert captured["min_size"] == 4
     assert captured["max_size"] is None
     assert captured["swap_endianness"] is False
+    assert captured["square"] is False
 
 
 def test_swap_endianness_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
@@ -58,6 +59,25 @@ def test_swap_endianness_option_is_rejected_for_video(monkeypatch, tmp_path):
         cli.main()
 
     assert exc_info.value.code == 2
+
+
+def test_square_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--square"],
+    )
+
+    assert cli.main() == 0
+    assert captured["square"] is True
 
 
 def test_explicit_output_name_is_kept(monkeypatch, tmp_path):

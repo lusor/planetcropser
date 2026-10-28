@@ -54,6 +54,7 @@ def crop_video_file(
     min_size: int = 4,
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
+    square: bool = False,
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -126,6 +127,8 @@ def crop_video_file(
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)
+    if square:
+        crop_width = crop_height = max(crop_width, crop_height)
     if input_header.color_id in (8, 9, 10, 11):
         crop_width += crop_width % 2
         crop_height += crop_height % 2

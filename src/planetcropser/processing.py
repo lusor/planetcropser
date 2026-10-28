@@ -64,6 +64,7 @@ def crop_ser_file(
     max_size: int | None = None,
     blackpoint_percent: float = 10.0,
     swap_endianness: bool = False,
+    square: bool = False,
 ) -> tuple[int, int]:
     source_path = Path(source)
     destination_path = Path(destination)
@@ -111,6 +112,8 @@ def crop_ser_file(
     )
     crop_width = max(2, crop_width)
     crop_height = max(2, crop_height)
+    if square:
+        crop_width = crop_height = max(crop_width, crop_height)
     if header.color_id in (8, 9, 10, 11):
         crop_width += crop_width % 2
         crop_height += crop_height % 2

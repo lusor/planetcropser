@@ -71,6 +71,20 @@ def test_preserves_rectangular_object_dimensions(tmp_path):
     assert (output_header.width, output_header.height) == (90, 30)
 
 
+def test_square_crop_uses_the_larger_dimension_for_both_axes(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((120, 160), dtype=np.uint8)
+    cv2.rectangle(frame, (50, 50), (109, 69), 230, -1)
+    _write_ser(source, [frame], 160, 120)
+
+    dimensions = crop_ser_file(source, output, margin=0.5, square=True)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert dimensions == (90, 90)
+    assert (output_header.width, output_header.height) == (90, 90)
+
+
 def test_auto_crop_pads_margin_at_edges_without_resizing(tmp_path, monkeypatch):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"

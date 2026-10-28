@@ -57,6 +57,11 @@ def main() -> int:
         help="blackpoint as a percentage of the brightest pixel (default: 10)",
     )
     parser.add_argument(
+        "--square",
+        action="store_true",
+        help="crop a square using the larger detected width or height",
+    )
+    parser.add_argument(
         "--swap-endianness",
         action="store_true",
         help="override an incorrect SER pixel byte-order flag",
@@ -77,6 +82,7 @@ def main() -> int:
             "min_size": args.min_size,
             "max_size": args.max_size,
             "blackpoint_percent": args.blackpoint_percent,
+            "square": args.square,
         }
         if is_ser_input:
             options["swap_endianness"] = args.swap_endianness

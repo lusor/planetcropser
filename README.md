@@ -45,13 +45,15 @@ the dominant bright component's bounding box. It rejects ambiguous detections
 when two components have comparable area, and frames where the box reaches the
 frame edge. The crop width and height are sized independently from the largest
 detected box in each dimension, and each retained frame is centered on its own
-detection. Configure the threshold with `--blackpoint-percent`. Tune detection
+detection. Pass `--square` to use the larger of those dimensions for both axes.
+Configure the threshold with `--blackpoint-percent`. Tune detection
 with `--min-size` and `--max-size`, which limit the larger bounding-box
 dimension in pixels:
 
 ```bash
 planetcropser input.ser --blackpoint-percent 7.5
 planetcropser input.ser --min-size 20 --max-size 500
+planetcropser input.ser --square
 planetcropser input.mp4
 ```
 

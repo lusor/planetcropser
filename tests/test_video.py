@@ -143,6 +143,24 @@ def test_video_default_detection_preserves_rectangular_object_dimensions(tmp_pat
     assert output_header.height == dimensions[1]
 
 
+def test_video_square_crop_uses_the_larger_dimension_for_both_axes(tmp_path):
+    source = tmp_path / "rectangle.avi"
+    output = tmp_path / "rectangle.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (160, 120))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    frame = np.zeros((120, 160, 3), dtype=np.uint8)
+    cv2.rectangle(frame, (50, 50), (109, 69), (230, 230, 230), -1)
+    writer.write(frame)
+    writer.release()
+
+    dimensions = crop_video_file(source, output, margin=0.5, square=True)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert dimensions[0] == dimensions[1]
+    assert (output_header.width, output_header.height) == dimensions
+
+
 @pytest.mark.parametrize("margin", [float("nan"), float("inf"), -0.1])
 def test_video_rejects_invalid_margin(tmp_path, margin):
     with pytest.raises(ValueError, match="Margin"):
