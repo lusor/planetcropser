@@ -39,6 +39,7 @@ planetcropser input.ser
 planetcropser input.avi
 planetcropser input.mp4 custom-output.ser
 planetcropser input.mp4 --source-format
+planetcropser input.ser --delete
 ```
 
 By default, this writes `input_cropped.ser` beside the input. You can supply a
@@ -89,6 +90,41 @@ margin by default (a quarter of the box size on each side). Change this with
 If automatic detection fails, a target that is not bright enough, is fully
 obscured, or is clipped by the frame edge cannot be located from image data
 alone.
+
+## Watching a directory
+
+Pass a directory with `--watch` to poll it for new `.ser` and OpenCV-readable
+video files. Only files that appear after the watcher starts are considered;
+files already present at startup are never processed, regardless of their
+timestamps. Each new file is processed with the same options and default output
+name as a normal run. Hidden files and symlinks are ignored. Outputs written by the watcher
+are skipped on later scans, but other `*_cropped.*` files are treated like any
+other new input. Inputs whose output already exists are also skipped.
+
+A file is considered complete only when its last modification is at least 10
+seconds old and no other process has it open (checked through `/proc` on Linux).
+For SER files the header must be valid and the file size must contain every
+frame, with either no trailing data or a complete 8-byte-per-frame timestamp
+block; a partially written frame or timestamp block is skipped. For video files
+OpenCV must be able to open the file, decode the first frame, and, when the
+frame count is known, decode the last frame.
+
+The watcher scans continuously and sleeps for 10 seconds at the end of every
+scan. The output is always written when processing succeeds. Pass `--delete`
+to remove each source after successful processing; the source is kept when more
+than `--max-dropped-percent` of its frames were dropped (default: 20).
+
+```bash
+planetcropser incoming --watch
+planetcropser incoming --watch --delete
+planetcropser incoming --watch --max-dropped-percent 30
+```
+
+Additional completion checks that could be added later include validating SER
+timestamp monotonicity, requiring an exact trailing length, checking container
+magic bytes, probing the video frame count twice for stability, requiring
+writers to use a `.part`/rename convention, and checking free disk space before
+processing.
 
 ```bash
 planetcropser --help

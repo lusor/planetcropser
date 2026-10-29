@@ -11,6 +11,7 @@ from typing import BinaryIO
 import numpy as np
 
 HEADER_SIZE = 178
+SER_MAGIC = b"LUCAM-RECORDER"
 _WIDTH_OFFSET = 26
 _HEIGHT_OFFSET = 30
 _FRAME_COUNT_OFFSET = 38
@@ -130,7 +131,7 @@ def create_ser_header(
     pixel_depth: int = 8,
 ) -> SerHeader:
     raw = bytearray(HEADER_SIZE)
-    raw[:14] = b"LUCAM-RECORDER"
+    raw[:14] = SER_MAGIC
     struct.pack_into(
         "<7I",
         raw,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 import tempfile
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +22,147 @@ from .ser import (
     parse_header,
     swap_pixel_endianness,
 )
+
+
+@dataclass(frozen=True)
+class CropResult:
+    width: int
+    height: int
+    source_frame_count: int
+    output_frame_count: int
+
+    @property
+    def dropped_frame_count(self) -> int:
+        return self.source_frame_count - self.output_frame_count
+
+    @property
+    def dropped_percent(self) -> float:
+        if not self.source_frame_count:
+            return 0.0
+        return self.dropped_frame_count * 100.0 / self.source_frame_count
+
+
+class DeletionOutcome(Enum):
+    DELETED = "deleted"
+    KEPT = "kept"
+    FAILED = "failed"
+
+
+def delete_source(
+    source: str | Path,
+    result: CropResult,
+    max_dropped_percent: float,
+) -> tuple[DeletionOutcome, OSError | None]:
+    """Delete a processed source unless too many frames were dropped."""
+    if result.dropped_percent > max_dropped_percent:
+        return DeletionOutcome.KEPT, None
+    try:
+        Path(source).unlink()
+    except OSError as exc:
+        return DeletionOutcome.FAILED, exc
+    return DeletionOutcome.DELETED, None
+
+
+def _validate_paths(source_path: Path, destination_path: Path) -> None:
+    if source_path.resolve() == destination_path.resolve():
+        raise ValueError("Input and output paths must be different")
+
+
+def validate_output_extension(
+    source: str | Path,
+    destination: str | Path,
+    source_format: bool,
+) -> None:
+    """Validate that the output extension matches the requested format."""
+    source_path = Path(source)
+    destination_path = Path(destination)
+    if source_format:
+        if (
+            not source_path.suffix
+            or destination_path.suffix.lower() != source_path.suffix.lower()
+        ):
+            raise ValueError(
+                "Source-format output must use the source file extension"
+            )
+    elif destination_path.suffix.lower() != ".ser":
+        raise ValueError("Output file must use the .ser extension")
+
+
+def _validate_options(
+    margin: float,
+    min_size: int,
+    max_size: int | None,
+    blackpoint_percent: float,
+    size_change_percent: float,
+) -> None:
+    if not math.isfinite(margin) or margin < 0:
+        raise ValueError("Margin must be non-negative")
+    if min_size < 2 or (max_size is not None and max_size < min_size):
+        raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
+    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
+        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
+    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
+        raise ValueError("Size change percent must be at least 0 and less than 100")
+
+
+def _detect_frames(
+    frame_factory,
+    header: SerHeader,
+    *,
+    frame_count: int | None,
+    min_size: int,
+    max_size: int | None,
+    blackpoint_percent: float,
+    size_change_percent: float,
+    keep_all: bool,
+    frame_label: str,
+) -> list[Detection | None]:
+    disks, _ = detect_file_frames(
+        frame_factory,
+        header,
+        frame_count=frame_count,
+        min_size=min_size,
+        max_size=max_size,
+        blackpoint_percent=blackpoint_percent,
+        size_change_percent=size_change_percent,
+        keep_all=keep_all,
+        frame_label=frame_label,
+    )
+    return disks
+
+
+def _retained_and_valid_indices(
+    disks: list[Detection | None],
+) -> tuple[list[int], list[int]]:
+    retained = [index for index, disk in enumerate(disks) if disk is not None]
+    valid = [index for index in retained if not disks[index].estimated]
+    if not valid:
+        raise ValueError("No planetary disk detected in any frame")
+    return retained, valid
+
+
+def _crop_size(
+    disks: list[Detection | None],
+    valid_indices: list[int],
+    margin: float,
+    square: bool,
+    *,
+    align_to_even: bool = False,
+) -> tuple[int, int]:
+    crop_width = math.ceil(
+        max(disks[index].width for index in valid_indices) * (1 + margin)
+    )
+    crop_height = math.ceil(
+        max(disks[index].height for index in valid_indices) * (1 + margin)
+    )
+    crop_width = max(2, crop_width)
+    crop_height = max(2, crop_height)
+    if square:
+        crop_width = crop_height = max(crop_width, crop_height)
+    if align_to_even:
+        crop_width += crop_width % 2
+        crop_height += crop_height % 2
+    return crop_width, crop_height
 
 
 def _crop(frame: bytes, header: SerHeader, center: Detection, size: int | tuple[int, int]) -> bytes:
@@ -67,19 +210,18 @@ def crop_ser_file(
     keep_all: bool = False,
     swap_endianness: bool = False,
     square: bool = False,
-) -> tuple[int, int]:
+    return_stats: bool = False,
+) -> tuple[int, int] | CropResult:
     source_path = Path(source)
     destination_path = Path(destination)
-    if source_path.resolve() == destination_path.resolve():
-        raise ValueError("Input and output paths must be different")
-    if not math.isfinite(margin) or margin < 0:
-        raise ValueError("Margin must be non-negative")
-    if min_size < 2 or (max_size is not None and max_size < min_size):
-        raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
-    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
-        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
-    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
-        raise ValueError("Size change percent must be at least 0 and less than 100")
+    _validate_paths(source_path, destination_path)
+    _validate_options(
+        margin,
+        min_size,
+        max_size,
+        blackpoint_percent,
+        size_change_percent,
+    )
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
@@ -92,7 +234,7 @@ def crop_ser_file(
             input_file.seek(HEADER_SIZE)
             yield from iter_frame_bytes(input_file, header)
 
-        disks, _ = detect_file_frames(
+        disks = _detect_frames(
             frame_factory,
             header,
             frame_count=header.frame_count,
@@ -105,29 +247,16 @@ def crop_ser_file(
         )
         trailing = input_file.read()
 
-    retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
-    if not retained_indices:
-        raise ValueError("No planetary disk detected in any frame")
-    valid_indices = [
-        index for index in retained_indices if not disks[index].estimated
-    ]
-    if not valid_indices:
-        raise ValueError("No planetary disk detected in any frame")
+    retained_indices, valid_indices = _retained_and_valid_indices(disks)
     trailing = _filter_frame_timestamps(trailing, header.frame_count, retained_indices)
 
-    crop_width = math.ceil(
-        max(disks[index].width for index in valid_indices) * (1 + margin)
+    crop_width, crop_height = _crop_size(
+        disks,
+        valid_indices,
+        margin,
+        square,
+        align_to_even=header.color_id in (8, 9, 10, 11),
     )
-    crop_height = math.ceil(
-        max(disks[index].height for index in valid_indices) * (1 + margin)
-    )
-    crop_width = max(2, crop_width)
-    crop_height = max(2, crop_height)
-    if square:
-        crop_width = crop_height = max(crop_width, crop_height)
-    if header.color_id in (8, 9, 10, 11):
-        crop_width += crop_width % 2
-        crop_height += crop_height % 2
     crop_size = (crop_width, crop_height)
     output_header = encode_header(header, crop_width, crop_height, len(retained_indices))
     destination_path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +285,13 @@ def crop_ser_file(
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
         raise
+    if return_stats:
+        return CropResult(
+            crop_width,
+            crop_height,
+            header.frame_count,
+            len(retained_indices),
+        )
     return crop_size
 
 

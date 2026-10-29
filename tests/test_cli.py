@@ -1,12 +1,15 @@
+import logging
 import sys
 
 import pytest
 
 from planetcropser import cli
+from planetcropser.processing import CropResult
 
 
 def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     source = tmp_path / "saturn.raw.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -33,6 +36,7 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
 
 def test_swap_endianness_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
     source = tmp_path / "wrong-endianness.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -65,6 +69,7 @@ def test_swap_endianness_option_is_rejected_for_video(monkeypatch, tmp_path):
 
 def test_keep_all_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -82,6 +87,7 @@ def test_keep_all_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
 
 def test_square_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -101,6 +107,7 @@ def test_square_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
 
 def test_explicit_output_name_is_kept(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     output = tmp_path / "custom.ser"
     captured = {}
 
@@ -117,6 +124,7 @@ def test_explicit_output_name_is_kept(monkeypatch, tmp_path):
 
 def test_blackpoint_percent_can_be_selected_from_cli(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -141,6 +149,7 @@ def test_blackpoint_percent_can_be_selected_from_cli(monkeypatch, tmp_path):
 
 def test_size_change_percent_can_be_selected_from_cli(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -176,6 +185,7 @@ def test_size_change_percent_must_be_at_least_zero_and_less_than_one_hundred(
 
 def test_size_limits_can_be_selected_from_cli(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
@@ -210,8 +220,99 @@ def test_blackpoint_percent_must_be_between_zero_and_one_hundred(
     assert exc_info.value.code == 2
 
 
+def test_delete_keeps_the_source_when_too_many_frames_were_dropped(
+    monkeypatch, tmp_path, caplog
+):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"source")
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        return CropResult(100, 100, 3, 1)
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--delete"]
+    )
+
+    assert cli.main() == 0
+    assert source.exists()
+    assert "exceeding the 20% limit" in caplog.text
+
+
+def test_delete_removes_the_source_within_the_drop_limit(
+    monkeypatch, tmp_path, caplog
+):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"source")
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        return CropResult(100, 100, 10, 9)
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--delete"]
+    )
+
+    assert cli.main() == 0
+    assert not source.exists()
+    assert f"Deleted {source}" in caplog.text
+    assert caplog.text.index("Wrote") < caplog.text.index(f"Deleted {source}")
+
+
+def test_watch_option_routes_to_watch_directory(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured["directory"] = directory
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path), "--watch", "--delete"],
+    )
+
+    assert cli.main() == 0
+    assert captured["directory"] == tmp_path
+    assert captured["delete"] is True
+    assert captured["max_dropped_percent"] == 20
+    assert captured["swap_endianness"] is False
+
+
+def test_watch_rejects_an_explicit_output_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path), str(tmp_path / "output.ser"), "--watch"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_watch_rejects_a_non_directory_input(monkeypatch, tmp_path):
+    source = tmp_path / "input.ser"
+    source.write_bytes(b"")
+
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--watch"]
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
 def test_video_input_routes_to_video_processor(monkeypatch, tmp_path):
     source = tmp_path / "saturn.mp4"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_video_file(input_path, output_path, **kwargs):
@@ -233,6 +334,7 @@ def test_video_input_routes_to_video_processor(monkeypatch, tmp_path):
 
 def test_source_format_default_output_uses_the_input_extension(monkeypatch, tmp_path):
     source = tmp_path / "saturn.mp4"
+    source.write_bytes(b"")
     captured = {}
 
     def fake_crop_video_file(input_path, output_path, **kwargs):
@@ -266,6 +368,20 @@ def test_source_format_rejects_a_mismatched_output_extension(monkeypatch, tmp_pa
         cli.main()
 
     assert exc_info.value.code == 2
+
+
+@pytest.mark.parametrize("suffix", [".ser", ".mp4"])
+def test_missing_input_file_reports_a_clear_error(
+    monkeypatch, tmp_path, capsys, suffix
+):
+    source = tmp_path / f"missing{suffix}"
+    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+    assert "Input file does not exist" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ["-1", "-0.5", "nan", "inf"])

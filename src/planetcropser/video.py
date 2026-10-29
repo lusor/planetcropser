@@ -15,8 +15,17 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
-from .detection import Detection, detect_file_frames
-from .processing import _crop_array
+from .detection import Detection
+from .processing import (
+    CropResult,
+    _crop_array,
+    _crop_size,
+    _detect_frames,
+    _retained_and_valid_indices,
+    _validate_options,
+    _validate_paths,
+    validate_output_extension,
+)
 from .ser import SerHeader, create_ser_header
 
 
@@ -36,17 +45,6 @@ def _frame_layout(frame: np.ndarray) -> tuple[int, int, int]:
     if frame.ndim == 3 and frame.shape[2] == 3:
         return frame.shape[1], frame.shape[0], 101
     raise ValueError(f"Unsupported decoded video frame shape: {frame.shape}")
-
-
-def _validate_options(
-    margin: float,
-    min_size: int,
-    max_size: int | None,
-) -> None:
-    if not math.isfinite(margin) or margin < 0:
-        raise ValueError("Margin must be non-negative")
-    if min_size < 2 or (max_size is not None and max_size < min_size):
-        raise ValueError("Size limits must satisfy 2 <= min_size <= max_size")
 
 
 def _fourcc_string(value: float) -> str | None:
@@ -168,21 +166,19 @@ def crop_video_file(
     keep_all: bool = False,
     square: bool = False,
     source_format: bool = False,
-) -> tuple[int, int]:
+    return_stats: bool = False,
+) -> tuple[int, int] | CropResult:
     source_path = Path(source)
     destination_path = Path(destination)
-    if source_path.resolve() == destination_path.resolve():
-        raise ValueError("Input and output paths must be different")
-    if source_format:
-        if not source_path.suffix or destination_path.suffix.lower() != source_path.suffix.lower():
-            raise ValueError("Source-format output must use the source file extension")
-    elif destination_path.suffix.lower() != ".ser":
-        raise ValueError("Output file must use the .ser extension")
-    _validate_options(margin, min_size, max_size)
-    if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
-        raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
-    if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
-        raise ValueError("Size change percent must be at least 0 and less than 100")
+    _validate_paths(source_path, destination_path)
+    validate_output_extension(source_path, destination_path, source_format)
+    _validate_options(
+        margin,
+        min_size,
+        max_size,
+        blackpoint_percent,
+        size_change_percent,
+    )
 
     capture = _capture(source_path)
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -222,7 +218,7 @@ def crop_video_file(
         finally:
             frame_capture.release()
 
-    disks, _ = detect_file_frames(
+    disks = _detect_frames(
         frame_factory,
         input_header,
         frame_count=estimated_frame_count,
@@ -235,29 +231,16 @@ def crop_video_file(
     )
     frame_count = len(disks)
 
-    retained_indices = [index for index, disk in enumerate(disks) if disk is not None]
-    if not retained_indices:
-        raise ValueError("No planetary disk detected in any frame")
-    valid_indices = [
-        index for index in retained_indices if not disks[index].estimated
-    ]
-    if not valid_indices:
-        raise ValueError("No planetary disk detected in any frame")
+    retained_indices, valid_indices = _retained_and_valid_indices(disks)
     output_frame_count = len(retained_indices)
 
-    crop_width = math.ceil(
-        max(disks[index].width for index in valid_indices) * (1 + margin)
+    crop_width, crop_height = _crop_size(
+        disks,
+        valid_indices,
+        margin,
+        square,
+        align_to_even=source_format or input_header.color_id in (8, 9, 10, 11),
     )
-    crop_height = math.ceil(
-        max(disks[index].height for index in valid_indices) * (1 + margin)
-    )
-    crop_width = max(2, crop_width)
-    crop_height = max(2, crop_height)
-    if square:
-        crop_width = crop_height = max(crop_width, crop_height)
-    if source_format or input_header.color_id in (8, 9, 10, 11):
-        crop_width += crop_width % 2
-        crop_height += crop_height % 2
     crop_size = (crop_width, crop_height)
     if source_format:
         output_header = None
@@ -328,4 +311,11 @@ def crop_video_file(
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
         raise
+    if return_stats:
+        return CropResult(
+            crop_width,
+            crop_height,
+            frame_count,
+            output_frame_count,
+        )
     return crop_size

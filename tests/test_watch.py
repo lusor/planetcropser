@@ -1,0 +1,311 @@
+import logging
+import os
+import struct
+import time
+
+import cv2
+import numpy as np
+import pytest
+
+from planetcropser import watch
+from planetcropser.ser import HEADER_SIZE
+
+
+def _write_ser(path, frames, width, height, timestamps=b"", trailing=b""):
+    header = bytearray(HEADER_SIZE)
+    header[:14] = b"LUCAM-RECORDER"
+    for offset, value in (
+        (14, 0),
+        (18, 0),
+        (22, 1),
+        (26, width),
+        (30, height),
+        (34, 8),
+        (38, len(frames)),
+    ):
+        struct.pack_into("<I", header, offset, value)
+    path.write_bytes(
+        bytes(header)
+        + b"".join(frame.tobytes() for frame in frames)
+        + timestamps
+        + trailing
+    )
+    return bytes(header)
+
+
+def _age(path, seconds=30):
+    timestamp = time.time() - seconds
+    os.utime(path, (timestamp, timestamp))
+
+
+def test_ser_completion_accepts_files_without_timestamps(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+    _age(source)
+
+    assert watch.is_file_complete(source, open_identities=set())
+
+
+def test_ser_completion_accepts_files_with_timestamps(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(
+        source,
+        [np.zeros((4, 4), dtype=np.uint8)],
+        4,
+        4,
+        timestamps=struct.pack("<Q", 123),
+    )
+    _age(source)
+
+    assert watch.is_file_complete(source, open_identities=set())
+
+
+def test_ser_completion_rejects_partial_frame_data(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+    source.write_bytes(source.read_bytes()[:-1])
+    _age(source)
+
+    complete, reason = watch.check_file_complete(source, open_identities=set())
+
+    assert not complete
+    assert "frame data is incomplete" in reason
+
+
+def test_ser_completion_rejects_partial_timestamp_data(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(
+        source,
+        [np.zeros((4, 4), dtype=np.uint8)],
+        4,
+        4,
+        timestamps=struct.pack("<Q", 123)[:4],
+    )
+    _age(source)
+
+    complete, reason = watch.check_file_complete(source, open_identities=set())
+
+    assert not complete
+    assert "timestamp data is incomplete" in reason
+
+
+def test_recently_modified_file_is_not_complete(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+
+    complete, reason = watch.check_file_complete(source, open_identities=set())
+
+    assert not complete
+    assert "modified" in reason
+
+
+def test_file_open_by_another_process_is_not_complete(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+    _age(source)
+    status = source.stat()
+
+    complete, reason = watch.check_file_complete(
+        source, open_identities={(status.st_dev, status.st_ino)}
+    )
+
+    assert not complete
+    assert "still open" in reason
+
+
+def test_process_pending_processes_ser_and_deletes_the_source(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path, delete=True)
+
+    assert processed == 1
+    assert not source.exists()
+    assert (tmp_path / "saturn_cropped.ser").exists()
+    assert "Processing" in caplog.text
+    assert "Wrote" in caplog.text
+    assert caplog.text.index("Wrote") < caplog.text.index("Deleted")
+
+
+def test_process_pending_logs_incomplete_files(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+
+    processed = watch.process_pending_files(tmp_path)
+
+    assert processed == 0
+    assert "Waiting for" in caplog.text
+    assert "modified" in caplog.text
+
+
+def test_process_pending_skips_existing_outputs(tmp_path):
+    source = tmp_path / "saturn.ser"
+    output = tmp_path / "saturn_cropped.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+    output.write_bytes(b"already processed")
+    _age(output)
+
+    processed = watch.process_pending_files(tmp_path)
+
+    assert processed == 0
+    assert output.read_bytes() == b"already processed"
+
+
+def test_drop_limit_only_prevents_deleting_the_source(tmp_path, caplog):
+    source = tmp_path / "saturn.ser"
+    output = tmp_path / "saturn_cropped.ser"
+    planet = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(planet, (80, 80), 30, 230, -1)
+    blank = np.zeros_like(planet)
+    _write_ser(source, [planet, blank, blank], 160, 160)
+    _age(source)
+
+    processed = watch.process_pending_files(
+        tmp_path, delete=True, max_dropped_percent=20
+    )
+
+    assert processed == 1
+    assert output.exists()
+    assert source.exists()
+    assert "exceeding the 20% limit" in caplog.text
+
+
+def test_configurable_drop_limit_allows_deleting_the_source(tmp_path):
+    source = tmp_path / "saturn.ser"
+    output = tmp_path / "saturn_cropped.ser"
+    planet = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(planet, (80, 80), 30, 230, -1)
+    blank = np.zeros_like(planet)
+    _write_ser(source, [planet, blank, blank], 160, 160)
+    _age(source)
+
+    processed = watch.process_pending_files(
+        tmp_path, delete=True, max_dropped_percent=70
+    )
+
+    assert processed == 1
+    assert output.exists()
+    assert not source.exists()
+
+
+def test_files_present_at_start_are_not_processed(tmp_path):
+    source = tmp_path / "saturn.ser"
+    output = tmp_path / "saturn_cropped.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+
+    processed = watch.process_pending_files(
+        tmp_path, existing={str(source.resolve())}
+    )
+
+    assert processed == 0
+    assert not output.exists()
+
+
+def test_symlinks_are_not_processed(tmp_path):
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    target = tmp_path / "target.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(target, [frame], 100, 100)
+    _age(target)
+    link = watched / "link.ser"
+    link.symlink_to(target)
+
+    processed = watch.process_pending_files(watched)
+
+    assert processed == 0
+    assert not (watched / "link_cropped.ser").exists()
+
+
+def test_hidden_files_are_not_processed(tmp_path):
+    source = tmp_path / ".saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path)
+
+    assert processed == 0
+    assert not (tmp_path / ".saturn_cropped.ser").exists()
+
+
+def test_cropped_names_are_not_skipped_in_general(tmp_path):
+    source = tmp_path / "saturn_cropped.ser"
+    output = tmp_path / "saturn_cropped_cropped.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path)
+
+    assert processed == 1
+    assert output.exists()
+
+
+def test_outputs_created_by_the_watcher_are_skipped(tmp_path):
+    source = tmp_path / "saturn.ser"
+    output = tmp_path / "saturn_cropped.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+    created_outputs = set()
+
+    first = watch.process_pending_files(
+        tmp_path, created_outputs=created_outputs
+    )
+    source.unlink()
+    second = watch.process_pending_files(
+        tmp_path, created_outputs=created_outputs
+    )
+
+    assert first == 1
+    assert second == 0
+    assert output.exists()
+    assert str(output.resolve()) in created_outputs
+    assert not (tmp_path / "saturn_cropped_cropped.ser").exists()
+
+
+def test_watch_directory_snapshots_existing_files(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    existing = tmp_path / "existing.ser"
+    existing.write_bytes(b"")
+    captured = {}
+
+    def fake_process_pending(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(watch, "process_pending_files", fake_process_pending)
+
+    watch.watch_directory(tmp_path, max_iterations=1, sleep_seconds=0)
+
+    assert str(existing.resolve()) in captured["existing"]
+    assert "Watching" in caplog.text
+
+
+def test_watch_directory_sleeps_after_every_iteration(monkeypatch, tmp_path):
+    results = iter([0, 2, 0])
+    sleeps = []
+    monkeypatch.setattr(watch, "process_pending_files", lambda *args, **kwargs: next(results))
+    monkeypatch.setattr(watch.time, "sleep", sleeps.append)
+
+    watch.watch_directory(tmp_path, max_iterations=3)
+
+    assert sleeps == [watch.SLEEP_SECONDS] * 3
