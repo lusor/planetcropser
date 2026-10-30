@@ -42,8 +42,9 @@ planetcropser input.mp4 --source-format
 planetcropser input.ser --delete
 ```
 
-By default, this writes `input_cropped.ser` beside the input. You can supply a
-different `.ser` output path as the second argument. With `--source-format`,
+By default, this writes `input_cropped.ser` beside the input. The output file
+inherits the source file's permissions. You can supply a different `.ser` output
+path as the second argument. With `--source-format`,
 video input is written as `input_cropped.<source extension>` instead, and an
 explicit output path must use the source extension. SER input remains SER, so
 its header metadata is still preserved. Video output depends on the codecs

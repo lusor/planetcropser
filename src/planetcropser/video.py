@@ -306,6 +306,7 @@ def crop_video_file(
                         output_file.write(struct.pack("<Q", timestamp))
         finally:
             capture.release()
+        os.chmod(temporary_path, source_path.stat().st_mode)
         os.replace(temporary_path, destination_path)
     except Exception:
         if temporary_path is not None:

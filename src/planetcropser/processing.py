@@ -280,6 +280,7 @@ def crop_ser_file(
                             output_file.write(_crop(frame, header, disk, crop_size))
                         progress.update(1)
                 output_file.write(trailing)
+        os.chmod(temporary_path, source_path.stat().st_mode)
         os.replace(temporary_path, destination_path)
     except Exception:
         if temporary_path is not None:

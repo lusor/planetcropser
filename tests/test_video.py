@@ -54,6 +54,28 @@ def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
     assert "Dropping video frame 2" in caplog.text
 
 
+def test_video_output_preserves_source_permissions(tmp_path):
+    source = tmp_path / "saturn.avi"
+    output = tmp_path / "saturn-cropped.ser"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (240, 160))
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    frame = np.zeros((160, 240, 3), dtype=np.uint8)
+    cv2.circle(frame, (120, 80), 18, (230, 230, 230), -1)
+    writer.write(frame)
+    writer.release()
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip("OpenCV cannot decode AVI in this environment")
+    source.chmod(0o640)
+
+    crop_video_file(source, output, margin=1.0)
+
+    assert output.stat().st_mode & 0o777 == 0o640
+
+
 def test_video_keep_all_retains_unrecognized_frames(tmp_path, caplog):
     source = tmp_path / "keep-all.avi"
     output = tmp_path / "keep-all.ser"
@@ -300,9 +322,11 @@ def test_video_handles_non_finite_frame_count_metadata(tmp_path, monkeypatch):
             pass
 
     monkeypatch.setattr(video, "_capture", lambda path: FakeCapture())
+    source = tmp_path / "input.avi"
+    source.write_bytes(b"source")
     output = tmp_path / "output.ser"
 
-    dimensions = video.crop_video_file(tmp_path / "input.avi", output, margin=0)
+    dimensions = video.crop_video_file(source, output, margin=0)
 
     header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert dimensions == (50, 30)

@@ -42,6 +42,21 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     assert result[-len(timestamps):] == timestamps
 
 
+def test_crop_preserves_source_permissions(tmp_path, monkeypatch):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frames = [np.arange(16, dtype=np.uint8).reshape(4, 4)]
+    _write_ser(source, frames, 4, 4)
+    source.chmod(0o640)
+
+    detections = iter([Detection(2, 2, 2, 2)])
+    monkeypatch.setattr(detection, "detect_blackpoint_disk", lambda *args, **kwargs: next(detections))
+
+    crop_ser_file(source, output, margin=0)
+
+    assert output.stat().st_mode & 0o777 == 0o640
+
+
 def test_crops_a_bright_object_using_its_box(tmp_path):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"
