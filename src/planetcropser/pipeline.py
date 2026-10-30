@@ -11,7 +11,7 @@ from .video import crop_video_file
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_DROPPED_PERCENT = 20.0
+DEFAULT_MAX_DROPPED_PERCENT = 1.0
 
 
 @dataclass(frozen=True)

@@ -237,7 +237,7 @@ def test_delete_keeps_the_source_when_too_many_frames_were_dropped(
 
     assert cli.main() == 0
     assert source.exists()
-    assert "exceeding the 20% limit" in caplog.text
+    assert "exceeding the 1% limit" in caplog.text
 
 
 def test_delete_removes_the_source_within_the_drop_limit(
@@ -248,7 +248,7 @@ def test_delete_removes_the_source_within_the_drop_limit(
     source.write_bytes(b"source")
 
     def fake_crop_ser_file(input_path, output_path, **kwargs):
-        return CropResult(100, 100, 10, 9)
+        return CropResult(100, 100, 10, 10)
 
     monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
     monkeypatch.setattr(
@@ -279,7 +279,7 @@ def test_watch_option_routes_to_watch_directory(monkeypatch, tmp_path):
     assert cli.main() == 0
     assert captured["directory"] == tmp_path
     assert captured["delete"] is True
-    assert captured["max_dropped_percent"] == 20
+    assert captured["max_dropped_percent"] == 1
     assert captured["swap_endianness"] is False
 
 

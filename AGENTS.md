@@ -20,7 +20,7 @@
 - Writes are atomic: temp file in the destination directory then `os.replace`. Input==output is rejected, and a failed run leaves no output. If no frame is detectable, raise `ValueError` and write nothing.
 - CLI validation exits with code 2 via `parser.error`; output must end in `.ser` unless `--source-format` is used, in which case it must match the source extension. `--swap-endianness` is SER-only and requires 16-bit pixels.
 - `--watch` polls an input directory non-recursively via `watch.watch_directory`. It snapshots the directory at startup and processes only paths that appear afterwards, regardless of timestamps. A file is processed only after 10 seconds without modification, no process holds it open (Linux `/proc` scan), and format-specific completeness checks pass: SER header/size (frames plus zero or a full timestamp block) and video OpenCV first/last-frame decoding. Hidden files, symlinks, outputs written by the watcher, inputs whose output already exists, and already-attempted inputs are skipped; `*_cropped.*` names are not skipped in general. Each scan sleeps 10 seconds at the end of the iteration.
-- `--delete` removes the source after successful processing. The output is always written; deletion additionally requires the dropped-frame percentage to be at most `--max-dropped-percent` (default 20), otherwise the source is kept with a warning.
+- `--delete` removes the source after successful processing. The output is always written; deletion additionally requires the dropped-frame percentage to be at most `--max-dropped-percent` (default 1), otherwise the source is kept with a warning.
 
 ## Testing notes
 

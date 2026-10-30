@@ -112,7 +112,7 @@ frame count is known, decode the last frame.
 The watcher scans continuously and sleeps for 10 seconds at the end of every
 scan. The output is always written when processing succeeds. Pass `--delete`
 to remove each source after successful processing; the source is kept when more
-than `--max-dropped-percent` of its frames were dropped (default: 20).
+than `--max-dropped-percent` of its frames were dropped (default: 1).
 
 ```bash
 planetcropser incoming --watch
