@@ -2,6 +2,7 @@ import logging
 import os
 import struct
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -121,7 +122,9 @@ def test_process_pending_processes_ser_and_deletes_the_source(tmp_path, caplog):
     _write_ser(source, [frame], 100, 100)
     _age(source)
 
-    processed = watch.process_pending_files(tmp_path, delete=True)
+    processed = watch.process_pending_files(
+        tmp_path, delete=True, winjupos=False
+    )
 
     assert processed == 1
     assert not source.exists()
@@ -131,6 +134,24 @@ def test_process_pending_processes_ser_and_deletes_the_source(tmp_path, caplog):
     assert caplog.text.index("Wrote") < caplog.text.index("Deleted")
 
 
+def test_process_pending_uses_winjupos_naming_by_default(tmp_path, monkeypatch):
+    source = tmp_path / "saturn.ser"
+    fixture = Path(__file__).parent / "fixtures" / "saturn1_frame1.ser"
+    source.write_bytes(fixture.read_bytes())
+    _age(source)
+    captured = {}
+
+    def fake_process_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+
+    monkeypatch.setattr(watch, "_process_file", fake_process_file)
+
+    processed = watch.process_pending_files(tmp_path)
+
+    assert processed == 1
+    assert captured["output"] == tmp_path / "2026-09-22-2253_9_saturn_cropped.ser"
+
+
 def test_process_pending_logs_incomplete_files(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     source = tmp_path / "saturn.ser"
@@ -138,7 +159,7 @@ def test_process_pending_logs_incomplete_files(tmp_path, caplog):
     cv2.circle(frame, (50, 50), 20, 230, -1)
     _write_ser(source, [frame], 100, 100)
 
-    processed = watch.process_pending_files(tmp_path)
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
 
     assert processed == 0
     assert "Waiting for" in caplog.text
@@ -155,7 +176,7 @@ def test_process_pending_skips_existing_outputs(tmp_path):
     output.write_bytes(b"already processed")
     _age(output)
 
-    processed = watch.process_pending_files(tmp_path)
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
 
     assert processed == 0
     assert output.read_bytes() == b"already processed"
@@ -171,7 +192,7 @@ def test_drop_limit_only_prevents_deleting_the_source(tmp_path, caplog):
     _age(source)
 
     processed = watch.process_pending_files(
-        tmp_path, delete=True, max_dropped_percent=20
+        tmp_path, delete=True, max_dropped_percent=20, winjupos=False
     )
 
     assert processed == 1
@@ -190,7 +211,7 @@ def test_configurable_drop_limit_allows_deleting_the_source(tmp_path):
     _age(source)
 
     processed = watch.process_pending_files(
-        tmp_path, delete=True, max_dropped_percent=70
+        tmp_path, delete=True, max_dropped_percent=70, winjupos=False
     )
 
     assert processed == 1
@@ -207,7 +228,7 @@ def test_files_present_at_start_are_not_processed(tmp_path):
     _age(source)
 
     processed = watch.process_pending_files(
-        tmp_path, existing={str(source.resolve())}
+        tmp_path, existing={str(source.resolve())}, winjupos=False
     )
 
     assert processed == 0
@@ -225,7 +246,7 @@ def test_symlinks_are_not_processed(tmp_path):
     link = watched / "link.ser"
     link.symlink_to(target)
 
-    processed = watch.process_pending_files(watched)
+    processed = watch.process_pending_files(watched, winjupos=False)
 
     assert processed == 0
     assert not (watched / "link_cropped.ser").exists()
@@ -238,7 +259,7 @@ def test_hidden_files_are_not_processed(tmp_path):
     _write_ser(source, [frame], 100, 100)
     _age(source)
 
-    processed = watch.process_pending_files(tmp_path)
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
 
     assert processed == 0
     assert not (tmp_path / ".saturn_cropped.ser").exists()
@@ -252,7 +273,7 @@ def test_cropped_names_are_not_skipped_in_general(tmp_path):
     _write_ser(source, [frame], 100, 100)
     _age(source)
 
-    processed = watch.process_pending_files(tmp_path)
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
 
     assert processed == 1
     assert output.exists()
@@ -268,11 +289,11 @@ def test_outputs_created_by_the_watcher_are_skipped(tmp_path):
     created_outputs = set()
 
     first = watch.process_pending_files(
-        tmp_path, created_outputs=created_outputs
+        tmp_path, created_outputs=created_outputs, winjupos=False
     )
     source.unlink()
     second = watch.process_pending_files(
-        tmp_path, created_outputs=created_outputs
+        tmp_path, created_outputs=created_outputs, winjupos=False
     )
 
     assert first == 1

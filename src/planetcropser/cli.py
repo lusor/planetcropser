@@ -71,7 +71,10 @@ def main() -> int:
     parser.add_argument(
         "output",
         nargs="?",
-        help="output file (default: <input>_cropped.ser, or the source extension with --source-format)",
+        help=(
+            "output file (default: WinJUPOS-named .ser, or the source extension "
+            "with --source-format; --no-winjupos uses <input>_cropped instead)"
+        ),
     )
     parser.add_argument(
         "--margin",
@@ -116,6 +119,17 @@ def main() -> int:
         "--source-format",
         action="store_true",
         help="write video input in its source container instead of SER",
+    )
+    parser.add_argument(
+        "--winjupos",
+        "--winjupos-naming",
+        dest="winjupos",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "name the default output from the source capture time in "
+            "WinJUPOS format (YYYY-MM-DD-HHMM_T; default: enabled)"
+        ),
     )
     parser.add_argument(
         "--swap-endianness",
@@ -164,12 +178,15 @@ def main() -> int:
                 input_path,
                 delete=args.delete,
                 source_format=args.source_format,
+                winjupos=args.winjupos,
                 max_dropped_percent=args.max_dropped_percent,
                 swap_endianness=args.swap_endianness,
                 **options,
             )
 
-        output = args.output or str(output_path_for(input_path, args.source_format))
+        output = args.output or str(
+            output_path_for(input_path, args.source_format, args.winjupos)
+        )
         validate_output_extension(input_path, output, args.source_format)
         is_ser_input = input_path.suffix.lower() == ".ser"
         if args.swap_endianness and not is_ser_input:

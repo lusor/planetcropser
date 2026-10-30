@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import BinaryIO
 
 import numpy as np
@@ -16,6 +16,7 @@ _WIDTH_OFFSET = 26
 _HEIGHT_OFFSET = 30
 _FRAME_COUNT_OFFSET = 38
 _ENDIANNESS_OFFSET = 22
+_UTC_TIMESTAMP_OFFSET = 170
 _COLOR_CHANNELS = {0: 1, 8: 1, 9: 1, 10: 1, 11: 1, 100: 3, 101: 3}
 
 
@@ -70,6 +71,19 @@ def parse_header(raw: bytes) -> SerHeader:
     _ = header.channels
     _ = header.bytes_per_sample
     return header
+
+
+def header_utc_timestamp(header: SerHeader) -> datetime | None:
+    """Return the header's UTC capture start, or None when it is unset or invalid."""
+    ticks = struct.unpack_from("<Q", header.raw, _UTC_TIMESTAMP_OFFSET)[0]
+    if not ticks:
+        return None
+    try:
+        return datetime(1, 1, 1, tzinfo=timezone.utc) + timedelta(
+            microseconds=ticks // 10
+        )
+    except OverflowError:
+        return None
 
 
 def iter_frame_bytes(stream: BinaryIO, header: SerHeader) -> Iterator[bytes]:

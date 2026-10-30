@@ -218,6 +218,7 @@ def process_pending_files(
     *,
     delete: bool = False,
     source_format: bool = False,
+    winjupos: bool = True,
     max_dropped_percent: float = DEFAULT_MAX_DROPPED_PERCENT,
     stable_seconds: float = STABLE_SECONDS,
     seen: set[str] | None = None,
@@ -245,7 +246,7 @@ def process_pending_files(
         key = str(source.resolve())
         if key in existing_paths or key in output_paths or key in processed_paths:
             continue
-        destination = output_path_for(source, source_format)
+        destination = output_path_for(source, source_format, winjupos)
         if destination.exists():
             logger.info("Skipping %s: output already exists", source)
             processed_paths.add(key)
@@ -285,6 +286,7 @@ def watch_directory(
     *,
     delete: bool = False,
     source_format: bool = False,
+    winjupos: bool = True,
     max_dropped_percent: float = DEFAULT_MAX_DROPPED_PERCENT,
     stable_seconds: float = STABLE_SECONDS,
     sleep_seconds: float = SLEEP_SECONDS,
@@ -309,6 +311,7 @@ def watch_directory(
             watch_path,
             delete=delete,
             source_format=source_format,
+            winjupos=winjupos,
             max_dropped_percent=max_dropped_percent,
             stable_seconds=stable_seconds,
             seen=seen,

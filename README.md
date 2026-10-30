@@ -40,16 +40,24 @@ planetcropser input.avi
 planetcropser input.mp4 custom-output.ser
 planetcropser input.mp4 --source-format
 planetcropser input.ser --delete
+planetcropser input.ser --no-winjupos
 ```
 
-By default, this writes `input_cropped.ser` beside the input. The output file
-inherits the source file's permissions. You can supply a different `.ser` output
-path as the second argument. With `--source-format`,
-video input is written as `input_cropped.<source extension>` instead, and an
-explicit output path must use the source extension. SER input remains SER, so
-its header metadata is still preserved. Video output depends on the codecs
-available to OpenCV on your system. The CLI shows frame progress for detection
-and output writing.
+By default, the output is named after the mid-capture time in WinJUPOS format
+(`YYYY-MM-DD-HHMM_T`, UTC, where `T` is tenths of a minute) followed by the
+original filename stem and `_cropped`, for example
+`2026-09-22-2253_9_saturn_cropped.ser`. The output file inherits the source
+file's permissions. You can supply a different `.ser` output path as the second
+argument; an explicit output path takes precedence. The capture time comes from
+an existing WinJUPOS timestamp in the source filename, otherwise from a SER
+header's UTC start time (adjusted to the midpoint when frame timestamps are
+available), otherwise from the source file's modification time. Pass
+`--no-winjupos` to use `input_cropped.ser` instead. With `--source-format`,
+video input keeps the source extension instead of `.ser`, and an explicit output
+path must use the source extension. SER input remains SER, so its header
+metadata is still preserved. Video output depends on the codecs available to
+OpenCV on your system. The CLI shows frame progress for detection and output
+writing.
 
 Detection thresholds pixels above 10% of each frame's brightest pixel, then uses
 the dominant bright component's bounding box. It rejects ambiguous detections
@@ -119,6 +127,7 @@ than `--max-dropped-percent` of its frames were dropped (default: 1).
 planetcropser incoming --watch
 planetcropser incoming --watch --delete
 planetcropser incoming --watch --max-dropped-percent 30
+planetcropser incoming --watch --no-winjupos
 ```
 
 Additional completion checks that could be added later include validating SER

@@ -1,5 +1,8 @@
 import logging
+import struct
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -7,7 +10,7 @@ from planetcropser import cli
 from planetcropser.processing import CropResult
 
 
-def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
+def test_no_winjupos_output_name_uses_input_stem(monkeypatch, tmp_path):
     source = tmp_path / "saturn.raw.ser"
     source.write_bytes(b"")
     captured = {}
@@ -19,7 +22,9 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
         return 100, 100
 
     monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
-    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source)])
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--no-winjupos"]
+    )
 
     assert cli.main() == 0
     assert captured["input"] == str(source)
@@ -32,6 +37,84 @@ def test_default_output_name_uses_input_stem(monkeypatch, tmp_path):
     assert captured["max_size"] is None
     assert captured["swap_endianness"] is False
     assert captured["square"] is False
+
+
+def test_winjupos_naming_is_on_by_default(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    fixture = Path(__file__).parent / "fixtures" / "saturn1_frame1.ser"
+    source.write_bytes(fixture.read_bytes())
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source)])
+
+    assert cli.main() == 0
+    assert captured["output"] == str(
+        tmp_path / "2026-09-22-2253_9_saturn_cropped.ser"
+    )
+
+
+def test_winjupos_option_uses_mid_capture_time_for_ser(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    start = datetime(2026, 9, 22, 22, 53, 52, tzinfo=timezone.utc)
+    epoch = datetime(1, 1, 1, tzinfo=timezone.utc)
+    delta = start - epoch
+    ticks = (delta.days * 86400 + delta.seconds) * 10_000_000
+    header = bytearray(178)
+    header[:14] = b"LUCAM-RECORDER"
+    for offset, value in (
+        (18, 0),
+        (22, 1),
+        (26, 1),
+        (30, 1),
+        (34, 8),
+        (38, 3),
+    ):
+        struct.pack_into("<I", header, offset, value)
+    struct.pack_into("<Q", header, 170, ticks)
+    timestamps = b"".join(
+        struct.pack("<Q", ticks + index * 20_000_000) for index in range(3)
+    )
+    source.write_bytes(bytes(header) + b"\x00\x00\x00" + timestamps)
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--winjupos"]
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == str(
+        tmp_path / "2026-09-22-2253_9_saturn_cropped.ser"
+    )
+
+
+def test_winjupos_option_prefers_a_timestamp_in_the_source_name(monkeypatch, tmp_path):
+    source = tmp_path / "2026-09-11-1506_4-saturn.avi"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_crop_video_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_video_file", fake_crop_video_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--winjupos"]
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == str(
+        tmp_path / "2026-09-11-1506_4_saturn_cropped.ser"
+    )
 
 
 def test_swap_endianness_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
@@ -281,6 +364,25 @@ def test_watch_option_routes_to_watch_directory(monkeypatch, tmp_path):
     assert captured["delete"] is True
     assert captured["max_dropped_percent"] == 1
     assert captured["swap_endianness"] is False
+    assert captured["winjupos"] is True
+
+
+def test_winjupos_option_is_forwarded_to_watch_directory(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path), "--watch", "--winjupos"],
+    )
+
+    assert cli.main() == 0
+    assert captured["winjupos"] is True
 
 
 def test_watch_rejects_an_explicit_output_path(monkeypatch, tmp_path):
@@ -322,7 +424,9 @@ def test_video_input_routes_to_video_processor(monkeypatch, tmp_path):
         return 100, 100
 
     monkeypatch.setattr(cli, "crop_video_file", fake_crop_video_file)
-    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source)])
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--no-winjupos"]
+    )
 
     assert cli.main() == 0
     assert captured["input"] == str(source)
@@ -344,7 +448,9 @@ def test_source_format_default_output_uses_the_input_extension(monkeypatch, tmp_
 
     monkeypatch.setattr(cli, "crop_video_file", fake_crop_video_file)
     monkeypatch.setattr(
-        sys, "argv", ["planetcropser", str(source), "--source-format"]
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--source-format", "--no-winjupos"],
     )
 
     assert cli.main() == 0
