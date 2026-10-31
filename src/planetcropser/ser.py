@@ -73,6 +73,20 @@ def parse_header(raw: bytes) -> SerHeader:
     return header
 
 
+def file_size_error(header: SerHeader, file_size: int) -> str | None:
+    """Return an error when file data or trailing bytes do not match the header."""
+    expected_size = HEADER_SIZE + header.frame_count * header.frame_size
+    if file_size < expected_size:
+        return "frame data is incomplete"
+    trailing_size = file_size - expected_size
+    timestamp_size = header.frame_count * 8
+    if trailing_size == 0 or trailing_size == timestamp_size:
+        return None
+    if trailing_size < timestamp_size:
+        return "timestamp data is incomplete"
+    return f"unexpected trailing data ({trailing_size} bytes)"
+
+
 def header_utc_timestamp(header: SerHeader) -> datetime | None:
     """Return the header's UTC capture start, or None when it is unset or invalid."""
     ticks = struct.unpack_from("<Q", header.raw, _UTC_TIMESTAMP_OFFSET)[0]
@@ -152,7 +166,7 @@ def create_ser_header(
         14,
         0,
         color_id,
-        1,
+        0,
         width,
         height,
         pixel_depth,

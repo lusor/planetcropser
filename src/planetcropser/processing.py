@@ -18,6 +18,7 @@ from .ser import (
     SerHeader,
     decode_frame,
     encode_header,
+    file_size_error,
     iter_frame_bytes,
     parse_header,
     swap_pixel_endianness,
@@ -137,7 +138,7 @@ def _retained_and_valid_indices(
     retained = [index for index, disk in enumerate(disks) if disk is not None]
     valid = [index for index in retained if not disks[index].estimated]
     if not valid:
-        raise ValueError("No planetary disk detected in any frame")
+        raise ValueError("No target detected in any frame")
     return retained, valid
 
 
@@ -225,6 +226,9 @@ def crop_ser_file(
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
+        size_error = file_size_error(header, os.fstat(input_file.fileno()).st_size)
+        if size_error is not None:
+            raise ValueError(size_error)
         if swap_endianness:
             if header.bytes_per_sample == 1:
                 raise ValueError("--swap-endianness requires 16-bit SER pixels")
@@ -301,14 +305,12 @@ def _filter_frame_timestamps(
     source_frame_count: int,
     retained_indices: list[int],
 ) -> bytes:
+    timestamp_size = source_frame_count * 8
+    if len(trailing) != timestamp_size:
+        return trailing
     if len(retained_indices) == source_frame_count:
         return trailing
-    timestamp_size = source_frame_count * 8
-    if len(trailing) < timestamp_size:
-        return trailing
-    prefix = trailing[:-timestamp_size]
-    timestamps = trailing[-timestamp_size:]
     retained_timestamps = b"".join(
-        timestamps[index * 8 : (index + 1) * 8] for index in retained_indices
+        trailing[index * 8 : (index + 1) * 8] for index in retained_indices
     )
-    return prefix + retained_timestamps
+    return retained_timestamps

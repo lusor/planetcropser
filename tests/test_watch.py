@@ -39,6 +39,19 @@ def _age(path, seconds=30):
     os.utime(path, (timestamp, timestamp))
 
 
+def _write_video(path, frame):
+    writer = cv2.VideoWriter(
+        str(path),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        10,
+        (frame.shape[1], frame.shape[0]),
+    )
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    writer.write(frame)
+    writer.release()
+
+
 def test_ser_completion_accepts_files_without_timestamps(tmp_path):
     source = tmp_path / "input.ser"
     _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
@@ -88,6 +101,24 @@ def test_ser_completion_rejects_partial_timestamp_data(tmp_path):
 
     assert not complete
     assert "timestamp data is incomplete" in reason
+
+
+def test_ser_completion_rejects_extra_trailing_data(tmp_path):
+    source = tmp_path / "input.ser"
+    _write_ser(
+        source,
+        [np.zeros((4, 4), dtype=np.uint8)],
+        4,
+        4,
+        timestamps=struct.pack("<Q", 123),
+        trailing=b"x",
+    )
+    _age(source)
+
+    complete, reason = watch.check_file_complete(source, open_identities=set())
+
+    assert not complete
+    assert "unexpected trailing data" in reason
 
 
 def test_recently_modified_file_is_not_complete(tmp_path):
@@ -263,6 +294,37 @@ def test_hidden_files_are_not_processed(tmp_path):
 
     assert processed == 0
     assert not (tmp_path / ".saturn_cropped.ser").exists()
+
+
+def test_unrecognized_video_extension_is_processed(tmp_path):
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, (230, 230, 230), -1)
+    initial = tmp_path / "saturn.avi"
+    source = tmp_path / "saturn.mxf"
+    _write_video(initial, frame)
+    initial.rename(source)
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip("OpenCV cannot decode the renamed video")
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    assert processed == 1
+    assert (tmp_path / "saturn_cropped.ser").exists()
+
+
+def test_non_video_files_are_ignored(tmp_path):
+    source = tmp_path / "notes.txt"
+    source.write_text("not a video")
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    assert processed == 0
+    assert not (tmp_path / "notes_cropped.ser").exists()
 
 
 def test_cropped_names_are_not_skipped_in_general(tmp_path):

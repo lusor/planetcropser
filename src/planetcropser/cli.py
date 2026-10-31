@@ -59,7 +59,10 @@ def _dropped_percent(value: str) -> float:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="planetcropser",
-        description="Detect and crop a planet, the Sun, or the Moon from SER or video input.",
+        description=(
+            "Detect and crop a planet, the Sun, or the Moon from SER or video "
+            "input; also works for any bright object."
+        ),
     )
     parser.add_argument(
         "input",
@@ -154,7 +157,7 @@ def main() -> int:
         default=DEFAULT_MAX_DROPPED_PERCENT,
         help=(
             "maximum percentage of frames that may be dropped before the "
-            "source is deleted (default: 20)"
+            f"source is deleted (default: {DEFAULT_MAX_DROPPED_PERCENT:g})"
         ),
     )
     args = parser.parse_args()

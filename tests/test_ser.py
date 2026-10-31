@@ -24,7 +24,7 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"
     frames = [np.arange(16, dtype=np.uint8).reshape(4, 4)]
-    timestamps = struct.pack("<QQ", 123456, 789012)
+    timestamps = struct.pack("<Q", 123456)
     original_header = _write_ser(source, frames, 4, 4, timestamps)
 
     detections = iter([Detection(2, 2, 2, 2)])
@@ -40,6 +40,19 @@ def test_crop_preserves_header_metadata_pixels_and_trailing_timestamps(tmp_path,
     assert result[34:HEADER_SIZE] == original_header[34:HEADER_SIZE]
     assert np.frombuffer(result[HEADER_SIZE:HEADER_SIZE + 4], dtype=np.uint8).tolist() == [5, 6, 9, 10]
     assert result[-len(timestamps):] == timestamps
+
+
+def test_crop_rejects_ser_with_extra_trailing_data(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frames = [np.arange(16, dtype=np.uint8).reshape(4, 4)]
+    _write_ser(source, frames, 4, 4, struct.pack("<Q", 123456))
+    source.write_bytes(source.read_bytes() + b"extra")
+
+    with pytest.raises(ValueError, match="unexpected trailing data"):
+        crop_ser_file(source, output)
+
+    assert not output.exists()
 
 
 def test_crop_preserves_source_permissions(tmp_path, monkeypatch):
@@ -253,7 +266,7 @@ def test_ser_raises_clear_error_when_no_frames_are_detected(tmp_path):
     output = tmp_path / "blank-cropped.ser"
     _write_ser(source, [np.zeros((40, 40), dtype=np.uint8)], 40, 40)
 
-    with pytest.raises(ValueError, match="No planetary disk detected in any frame"):
+    with pytest.raises(ValueError, match="No target detected in any frame"):
         crop_ser_file(source, output)
 
     assert not output.exists()

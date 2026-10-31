@@ -17,7 +17,7 @@ from .pipeline import (
     report_outcome,
 )
 from .processing import CropResult
-from .ser import HEADER_SIZE, SER_MAGIC, parse_header
+from .ser import HEADER_SIZE, SER_MAGIC, file_size_error, parse_header
 
 logger = logging.getLogger(__name__)
 
@@ -86,14 +86,7 @@ def _ser_is_complete(path: Path, size: int) -> str | None:
     except ValueError as exc:
         return str(exc)
 
-    expected_size = HEADER_SIZE + header.frame_count * header.frame_size
-    if size < expected_size:
-        return "frame data is incomplete"
-    trailing_size = size - expected_size
-    timestamp_size = header.frame_count * 8
-    if trailing_size and trailing_size < timestamp_size:
-        return "timestamp data is incomplete"
-    return None
+    return file_size_error(header, size)
 
 
 def _video_is_complete(path: Path, size: int) -> str | None:
@@ -117,6 +110,17 @@ def _video_is_complete(path: Path, size: int) -> str | None:
     return None
 
 
+def _video_is_readable(path: Path) -> bool:
+    capture = cv2.VideoCapture(str(path))
+    try:
+        if not capture.isOpened():
+            return False
+        ok, frame = capture.read()
+        return bool(ok and frame is not None and frame.size)
+    finally:
+        capture.release()
+
+
 def check_file_complete(
     path: str | Path,
     *,
@@ -138,13 +142,10 @@ def check_file_complete(
     if (status.st_dev, status.st_ino) in identities:
         return False, "file is still open by another process"
 
-    suffix = source.suffix.lower()
-    if suffix == ".ser":
+    if source.suffix.lower() == ".ser":
         reason = _ser_is_complete(source, status.st_size)
-    elif suffix in VIDEO_SUFFIXES:
-        reason = _video_is_complete(source, status.st_size)
     else:
-        reason = "unsupported file type"
+        reason = _video_is_complete(source, status.st_size)
     return reason is None, reason
 
 
@@ -172,13 +173,17 @@ def _candidate_files(directory: Path) -> list[Path]:
     for entry in entries:
         if entry.name.startswith(".") or entry.is_symlink():
             continue
-        suffix = entry.suffix.lower()
-        if suffix != ".ser" and suffix not in VIDEO_SUFFIXES:
-            continue
         try:
             if not entry.is_file():
                 continue
         except OSError:
+            continue
+        suffix = entry.suffix.lower()
+        if (
+            suffix != ".ser"
+            and suffix not in VIDEO_SUFFIXES
+            and not _video_is_readable(entry)
+        ):
             continue
         candidates.append(entry)
 
@@ -293,7 +298,7 @@ def watch_directory(
     max_iterations: int | None = None,
     **crop_options,
 ) -> int:
-    """Poll a directory forever, sleeping when a scan processes nothing."""
+    """Poll a directory continuously, sleeping after every scan."""
     watch_path = Path(directory)
     if not watch_path.is_dir():
         raise ValueError(f"Watch path is not a directory: {watch_path}")

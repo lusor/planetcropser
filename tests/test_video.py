@@ -47,7 +47,7 @@ def test_video_drops_unrecognized_frames_and_writes_ser_timestamps(
     center_y = dimensions[1] // 2
     assert dimensions[0] >= 232
     assert (header.width, header.height, header.frame_count) == (*dimensions, 2)
-    assert (header.color_id, header.pixel_depth, header.little_endian) == (101, 8, 1)
+    assert (header.color_id, header.pixel_depth, header.little_endian) == (101, 8, 0)
     assert int(first_frame[center_y, center_x].mean()) > 200
     assert timestamps[0] > 0
     assert timestamps[1] - timestamps[0] == 2_000_000
@@ -172,7 +172,7 @@ def test_video_raises_clear_error_when_no_frames_are_detected(tmp_path):
         writer.write(np.zeros((80, 80, 3), dtype=np.uint8))
     writer.release()
 
-    with pytest.raises(ValueError, match="No planetary disk detected in any frame"):
+    with pytest.raises(ValueError, match="No target detected in any frame"):
         crop_video_file(source, output, margin=0)
 
     assert not output.exists()

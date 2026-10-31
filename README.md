@@ -1,8 +1,9 @@
 # PlanetCropSer
 
-PlanetCropSer finds a bright planet, the Sun, or the Moon in SER recordings and
-OpenCV-readable video files (including AVI and MP4), then writes a centered,
-fixed-size crop to SER by default, or back to the source video format with
+PlanetCropSer is a planetary imaging tool that finds a bright planet, the Sun,
+or the Moon in SER recordings and OpenCV-readable video files (including AVI
+and MP4); it also works for any bright object. It writes a centered, fixed-size
+crop to SER by default, or back to the source video format with
 `--source-format`. Detection thresholds each frame above a percentage of its
 brightest pixel and uses the dominant bright component's bounding box, without
 assuming a particular shape. The detector does not identify which body is in
@@ -10,17 +11,20 @@ the recording.
 
 Frames are cropped at their decoded pixel scale; they are never resized. For
 SER input, the original header is copied; width, height, and frame count are
-updated for the output. Source capture-time fields and timestamps for retained
-frames are preserved, while timestamp entries for dropped frames are removed.
-Other trailing bytes are retained. For video input, the default output is a new
-SER header and frame timestamps created from the decoded frame format and nominal
-frame rate. With `--source-format`, cropped frames are encoded back into the
-source container using the source frame rate and, when OpenCV supports encoding
-it, the source codec. Video output dimensions are rounded up to even numbers for
-codec compatibility. OpenCV does not expose arbitrary container metadata, so
-other source metadata and audio are not carried over. Targets clipped by the source
-frame are dropped. Black padding is added only where the requested crop margin
-extends beyond the source frame while the target itself remains fully visible.
+updated for the output. Bayer SER crops are aligned to even dimensions and even
+offsets so the Bayer pattern stays intact. Source capture-time fields and
+timestamps for retained frames are preserved, while timestamp entries for
+dropped frames are removed. SER files may have no trailing data or exactly one
+8-byte timestamp per frame; other trailing lengths are rejected. For video input,
+the default output is a new SER header and frame timestamps created from the
+decoded frame format and nominal frame rate. With `--source-format`, cropped
+frames are encoded back into the source container using the source frame rate
+and, when OpenCV supports encoding it, the source codec. Video output dimensions
+are rounded up to even numbers for codec compatibility. OpenCV does not expose
+arbitrary container metadata, so other source metadata and audio are not carried
+over. Targets clipped by the source frame are dropped. Black padding is added
+only where the requested crop margin extends beyond the source frame while the
+target itself remains fully visible.
 
 Frames where no target is detected are omitted from the output and logged as
 warnings. If no frame contains a detectable target, processing fails without
@@ -65,10 +69,11 @@ when two components have comparable area, and frames where the box reaches the
 frame edge. The crop width and height are sized independently from the largest
 detected box in each dimension, and each retained frame is centered on its own
 detection. Pass `--square` to use the larger of those dimensions for both axes.
-Configure the threshold with `--blackpoint-percent`. Tune detection
-with `--min-size` and `--max-size`, which limit the larger bounding-box
-dimension in pixels, and `--size-change-percent`, which limits how much the box
-size may change from one frame to the next in either direction (default: 15%):
+Configure the threshold with `--blackpoint-percent`. Detection first ignores
+components whose area is below `min-size²/4`. Tune detection with `--min-size`
+and `--max-size`, which limit the larger bounding-box dimension in pixels, and
+`--size-change-percent`, which limits how much the box size may change from one
+frame to the next in either direction (default: 15%):
 
 ```bash
 planetcropser input.ser --blackpoint-percent 7.5
@@ -103,20 +108,22 @@ alone.
 ## Watching a directory
 
 Pass a directory with `--watch` to poll it for new `.ser` and OpenCV-readable
-video files. Only files that appear after the watcher starts are considered;
-files already present at startup are never processed, regardless of their
-timestamps. Each new file is processed with the same options and default output
-name as a normal run. Hidden files and symlinks are ignored. Outputs written by the watcher
-are skipped on later scans, but other `*_cropped.*` files are treated like any
-other new input. Inputs whose output already exists are also skipped.
+video files. Video inputs are recognized by decoding them with OpenCV, not only
+by their extension, so uncommon container extensions work when OpenCV can read
+them. Only files that appear after the watcher starts are considered; files
+already present at startup are never processed, regardless of their timestamps.
+Each new file is processed with the same options and default output name as a
+normal run. Hidden files and symlinks are ignored. Outputs written by the
+watcher are skipped on later scans, but other `*_cropped.*` files are treated
+like any other new input. Inputs whose output already exists are also skipped.
 
 A file is considered complete only when its last modification is at least 10
 seconds old and no other process has it open (checked through `/proc` on Linux).
 For SER files the header must be valid and the file size must contain every
-frame, with either no trailing data or a complete 8-byte-per-frame timestamp
-block; a partially written frame or timestamp block is skipped. For video files
-OpenCV must be able to open the file, decode the first frame, and, when the
-frame count is known, decode the last frame.
+frame, with either no trailing data or exactly one 8-byte timestamp per frame;
+partial frames, partial timestamp blocks, and any other trailing data are
+skipped. For video files OpenCV must be able to open the file, decode the first
+frame, and, when the frame count is known, decode the last frame.
 
 The watcher scans continuously and sleeps for 10 seconds at the end of every
 scan. The output is always written when processing succeeds. Pass `--delete`
@@ -131,10 +138,9 @@ planetcropser incoming --watch --no-winjupos
 ```
 
 Additional completion checks that could be added later include validating SER
-timestamp monotonicity, requiring an exact trailing length, checking container
-magic bytes, probing the video frame count twice for stability, requiring
-writers to use a `.part`/rename convention, and checking free disk space before
-processing.
+timestamp monotonicity, checking container magic bytes, probing the video frame
+count twice for stability, requiring writers to use a `.part`/rename convention,
+and checking free disk space before processing.
 
 ```bash
 planetcropser --help
