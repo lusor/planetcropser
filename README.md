@@ -3,9 +3,10 @@
 PlanetCropSer is a planetary imaging tool that finds a bright planet, the Sun,
 or the Moon in SER recordings and OpenCV-readable video files (including AVI
 and MP4); it also works for any bright object. It writes a centered, fixed-size
-crop to SER by default, or back to the source video format with
-`--source-format`. Detection thresholds each frame above a percentage of its
-brightest pixel and uses the dominant bright component's bounding box, without
+crop to SER by default, back to the source video format with
+`--source-format`, or to an animated GIF with `--gif`. Detection thresholds each
+frame above a percentage of its brightest pixel and uses the dominant bright
+component's bounding box, without
 assuming a particular shape. The detector does not identify which body is in
 the recording.
 
@@ -45,6 +46,8 @@ planetcropser input.mp4 custom-output.ser
 planetcropser input.mp4 --source-format
 planetcropser input.ser --delete
 planetcropser input.ser --no-winjupos
+planetcropser input.ser --gif
+planetcropser input.avi --gif animation.gif
 ```
 
 By default, the output is named after the mid-capture time in WinJUPOS format
@@ -105,6 +108,39 @@ If automatic detection fails, a target that is not bright enough, is fully
 obscured, or is clipped by the frame edge cannot be located from image data
 alone.
 
+## Animated GIF output
+
+Pass `--gif` to write only an animated GIF instead of SER or source-format video.
+The default output is `<input-stem>.gif`; an explicit output path must end in
+`.gif`. GIF input files are rejected globally. `--gif` cannot be combined with
+`--delete`, `--watch`, `--source-format`, or explicit WinJUPOS naming options.
+
+Detection runs on every source frame first. Dropped frames never enter the GIF,
+unless `--keep-all` is used. The remaining frames are sampled evenly to produce
+up to `--gif-duration` seconds at `--gif-fps` (defaults: 10 seconds and 10 fps);
+if fewer frames remain, all of them are used. Each selected frame is centered on
+its own detection using the same crop size as normal output. The GIF overwrites
+an existing destination atomically and inherits the source file's permissions.
+
+Bayer SER frames are debayered with bilinear interpolation. White balance
+defaults to gray-world for Bayer SER and to none for all other input. Select a
+mode with `--gif-white-balance none`,
+`--gif-white-balance gray-world`, `--gif-white-balance white-patch`, or provide
+explicit red, green, and blue multipliers such as
+`--gif-white-balance 1.0,0.8,1.2`. Gray-world equalizes the per-channel means
+across the selected frames; white-patch equalizes their per-channel maxima
+(max-RGB). On mono input both methods are no-ops, and explicit multipliers are
+rejected. Color non-Bayer input applies the selected method or multipliers.
+
+A single histogram stretch is calculated across the selected frames: black
+remains 0 and the brightest pixel is mapped to `--gif-stretch-percent` of the
+8-bit range (default: 100). GIFs use one global 256-color palette.
+
+GIF delays are stored in centiseconds, so the encoded frame rate is
+`100 / round(100 / fps)`. For example, 10 fps is exact; 30 fps becomes a 3
+centisecond delay and plays at about 33.33 fps. Use a frame rate that divides
+100 when exact timing matters.
+
 ## Watching a directory
 
 Pass a directory with `--watch` to poll it for new `.ser` and OpenCV-readable
@@ -113,9 +149,10 @@ by their extension, so uncommon container extensions work when OpenCV can read
 them. Only files that appear after the watcher starts are considered; files
 already present at startup are never processed, regardless of their timestamps.
 Each new file is processed with the same options and default output name as a
-normal run. Hidden files and symlinks are ignored. Outputs written by the
-watcher are skipped on later scans, but other `*_cropped.*` files are treated
-like any other new input. Inputs whose output already exists are also skipped.
+normal run. Hidden files, symlinks, and `.gif` files are ignored. Outputs
+written by the watcher are skipped on later scans, but other `*_cropped.*` files
+are treated like any other new input. Inputs whose output already exists are
+also skipped.
 
 A file is considered complete only when its last modification is at least 10
 seconds old and no other process has it open (checked through `/proc` on Linux).
@@ -129,11 +166,12 @@ The watcher scans continuously and sleeps for 10 seconds at the end of every
 scan. The output is always written when processing succeeds. Pass `--delete`
 to remove each source after successful processing; the source is kept when more
 than `--max-dropped-percent` of its frames were dropped (default: 1).
+`--max-dropped-percent` requires `--delete`.
 
 ```bash
 planetcropser incoming --watch
 planetcropser incoming --watch --delete
-planetcropser incoming --watch --max-dropped-percent 30
+planetcropser incoming --watch --delete --max-dropped-percent 30
 planetcropser incoming --watch --no-winjupos
 ```
 

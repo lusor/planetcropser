@@ -179,6 +179,8 @@ def _candidate_files(directory: Path) -> list[Path]:
         except OSError:
             continue
         suffix = entry.suffix.lower()
+        if suffix == ".gif":
+            continue
         if (
             suffix != ".ser"
             and suffix not in VIDEO_SUFFIXES

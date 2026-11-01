@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from planetcropser import cli
+from planetcropser.gif import GifResult
 from planetcropser.processing import CropResult
 
 
@@ -496,6 +497,217 @@ def test_margin_must_be_finite_and_non_negative(monkeypatch, tmp_path, value):
         sys,
         "argv",
         ["planetcropser", str(tmp_path / "input.ser"), "--margin", value],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_gif_defaults_to_input_stem_and_forwards_options(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_create_gif(input_path, output_path, **kwargs):
+        captured["input"] = input_path
+        captured["output"] = output_path
+        captured.update(kwargs)
+        return GifResult(120, 80, 20, 10)
+
+    monkeypatch.setattr(cli, "create_gif", fake_create_gif)
+    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source), "--gif"])
+
+    assert cli.main() == 0
+    assert captured["input"] == source
+    assert captured["output"] == tmp_path / "saturn.gif"
+    assert captured["duration"] == 10.0
+    assert captured["fps"] == 10.0
+    assert captured["stretch_percent"] == 100.0
+    assert captured["white_balance"] is None
+    assert captured["margin"] == 0.5
+    assert captured["keep_all"] is False
+    assert captured["square"] is False
+
+
+def test_gif_accepts_an_explicit_gif_output(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    output = tmp_path / "custom.gif"
+    captured = {}
+
+    def fake_create_gif(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return GifResult(120, 80, 20, 10)
+
+    monkeypatch.setattr(cli, "create_gif", fake_create_gif)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), str(output), "--gif"]
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == output
+
+
+def test_gif_options_can_be_selected_from_cli(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_create_gif(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return GifResult(120, 80, 20, 10)
+
+    monkeypatch.setattr(cli, "create_gif", fake_create_gif)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(source),
+            "--gif",
+            "--gif-duration",
+            "2.5",
+            "--gif-fps",
+            "12.5",
+            "--gif-stretch-percent",
+            "90",
+            "--gif-white-balance",
+            "1.0,0.8,1.2",
+        ],
+    )
+
+    assert cli.main() == 0
+    assert captured["duration"] == 2.5
+    assert captured["fps"] == 12.5
+    assert captured["stretch_percent"] == 90.0
+    assert captured["white_balance"] == (1.0, 0.8, 1.2)
+
+
+def test_gif_output_must_end_in_gif(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path / "input.ser"),
+            str(tmp_path / "output.ser"),
+            "--gif",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_gif_input_is_rejected(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "input.gif"
+    source.write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source), "--gif"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+    assert "GIF input is not supported" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--watch"],
+        ["--delete"],
+        ["--source-format"],
+        ["--winjupos"],
+        ["--no-winjupos"],
+    ],
+)
+def test_gif_rejects_conflicting_options(monkeypatch, tmp_path, extra):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "input.ser"), "--gif", *extra],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_gif_options_require_gif(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "input.ser"), "--gif-duration", "5"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_max_dropped_percent_requires_delete(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "input.ser"), "--max-dropped-percent", "5"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_gif_input_is_rejected_outside_gif_mode(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "input.gif"
+    source.write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["planetcropser", str(source)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+    assert "GIF input is not supported" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["none", "gray-world", "white-patch"])
+def test_gif_named_white_balance_is_forwarded(monkeypatch, tmp_path, value):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_create_gif(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return GifResult(120, 80, 20, 10)
+
+    monkeypatch.setattr(cli, "create_gif", fake_create_gif)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--gif", "--gif-white-balance", value],
+    )
+
+    assert cli.main() == 0
+    assert captured["white_balance"] == value
+
+
+def test_gif_auto_white_balance_is_rejected(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path / "input.ser"),
+            "--gif",
+            "--gif-white-balance",
+            "auto",
+        ],
     )
 
     with pytest.raises(SystemExit) as exc_info:

@@ -392,3 +392,14 @@ def test_watch_directory_sleeps_after_every_iteration(monkeypatch, tmp_path):
     watch.watch_directory(tmp_path, max_iterations=3)
 
     assert sleeps == [watch.SLEEP_SECONDS] * 3
+
+
+def test_process_pending_skips_gif_files(tmp_path):
+    source = tmp_path / "animation.gif"
+    source.write_bytes(b"GIF89a")
+    _age(source)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    assert processed == 0
+    assert source.exists()

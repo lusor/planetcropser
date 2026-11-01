@@ -148,6 +148,8 @@ def process_file(
     source_path = Path(source)
     if not source_path.is_file():
         raise ValueError(f"Input file does not exist: {source_path}")
+    if source_path.suffix.lower() == ".gif":
+        raise ValueError("GIF input is not supported")
     options = dict(crop_options)
     options.pop("return_stats", None)
     if source_path.suffix.lower() == ".ser":
