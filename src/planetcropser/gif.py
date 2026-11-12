@@ -401,6 +401,7 @@ def _gif_ser_file(
     keep_all: bool,
     swap_endianness: bool,
     square: bool,
+    eclipse: bool,
 ) -> GifResult:
     with source_path.open("rb") as source:
         header = parse_header(source.read(HEADER_SIZE))
@@ -425,6 +426,7 @@ def _gif_ser_file(
             blackpoint_percent=blackpoint_percent,
             size_change_percent=size_change_percent,
             keep_all=keep_all,
+            eclipse=eclipse,
             frame_label="SER",
         )
 
@@ -469,6 +471,7 @@ def _gif_video_file(
     size_change_percent: float,
     keep_all: bool,
     square: bool,
+    eclipse: bool,
 ) -> GifResult:
     capture = _capture(source_path)
     frame_count_value = capture.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -515,6 +518,7 @@ def _gif_video_file(
         blackpoint_percent=blackpoint_percent,
         size_change_percent=size_change_percent,
         keep_all=keep_all,
+        eclipse=eclipse,
         frame_label="video",
     )
     frame_count = len(disks)
@@ -561,6 +565,7 @@ def create_gif(
     keep_all: bool = False,
     swap_endianness: bool = False,
     square: bool = False,
+    eclipse: bool = False,
 ) -> GifResult:
     """Write an animated GIF from cropped SER or video frames."""
     source_path = Path(source)
@@ -578,6 +583,8 @@ def create_gif(
         max_size,
         blackpoint_percent,
         size_change_percent,
+        eclipse=eclipse,
+        square=square,
     )
     _validate_gif_options(duration, fps, stretch_percent)
     normalized_white_balance = _normalize_white_balance(white_balance)
@@ -597,6 +604,7 @@ def create_gif(
             keep_all=keep_all,
             swap_endianness=swap_endianness,
             square=square,
+            eclipse=eclipse,
         )
     if swap_endianness:
         raise ValueError("--swap-endianness can only be used with SER input")
@@ -614,4 +622,5 @@ def create_gif(
         size_change_percent=size_change_percent,
         keep_all=keep_all,
         square=square,
+        eclipse=eclipse,
     )

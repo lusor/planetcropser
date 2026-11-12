@@ -95,6 +95,40 @@ frames). Frames rejected for exceeding `--max-size` or changing size too much
 reuse the previous/first valid box size centered on the detected box center.
 Crop dimensions are still calculated only from fully valid detections.
 
+Pass `--eclipse` when the bright object is partially hidden by a darker object,
+such as a lunar or solar eclipse. Box detection is unchanged, but each accepted,
+non-clipped box is then searched for the object's circular limb using normalized
+local contrast and a robust circle fit. The circle stage does not use
+`--blackpoint-percent`, so a bright halo around the object does not break the
+fit. Radial edge candidates must have an inner brightness of at least half the
+box's 95th-percentile brightness, which rejects dark noise and occluders before
+per-angle selection. Circle centers are found independently per frame: the
+previous center is mapped through the previous and current boxes, then nearby
+ring candidates and the box center are tried. Each center gets a coarse angular
+scan and a current-
+frame radius cluster; the best two hypotheses are refined with a radius band
+around the cluster. Candidate ranking favors contrast and support with a soft
+prior toward the expected radius, so a bright halo does not automatically win.
+The crop is a square centered on the fitted circle, sized from its diameter plus
+the usual `--margin`. At least 90 degrees of visible arc is required. An angle
+counts as visible only when the outside sample is clearly darker than the inside
+sample, so limb darkening or a lunar edge does not inflate the arc. After the
+first eligible frame, the circle radius must stay within 3% of the previous
+accepted circle, and the visible arc may change by at most
+`--size-change-percent` of the larger of the previous and current arcs (with a
+5-degree floor). A circle outside the radius
+window is held as a tentative reacquisition and accepted only if the next frame
+agrees. If no circle is found in the first eligible frame, processing fails and
+writes no output. Later circle failures drop the frame, or with `--keep-all`
+reuse the previous circle; a fitted circle with too little arc or a rejected arc
+change is kept as an estimated fallback. `--eclipse` works with SER, video, GIF,
+and watch modes, and cannot be combined with `--square`.
+
+```bash
+planetcropser eclipse.ser --eclipse
+planetcropser eclipse.mp4 --eclipse --keep-all
+```
+
 For 16-bit SER input, the header byte-order flag is used to read pixel samples
 (`0` means little-endian and `1` means big-endian). If that flag is incorrect,
 pass `--swap-endianness`; the cropped SER output will contain the corrected

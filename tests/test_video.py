@@ -331,3 +331,32 @@ def test_video_handles_non_finite_frame_count_metadata(tmp_path, monkeypatch):
     header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert dimensions == (50, 30)
     assert header.frame_count == 2
+
+
+def test_video_eclipse_crop_uses_the_circular_limb(tmp_path):
+    source = tmp_path / "eclipse.avi"
+    output = tmp_path / "eclipse.ser"
+    writer = cv2.VideoWriter(
+        str(source), cv2.VideoWriter_fourcc(*"MJPG"), 10, (160, 160)
+    )
+    if not writer.isOpened():
+        pytest.skip("OpenCV MJPEG AVI writer is unavailable")
+    for index in range(2):
+        frame = np.zeros((160, 160, 3), dtype=np.uint8)
+        cv2.circle(frame, (80, 80), 20, (230, 230, 230), -1)
+        cv2.circle(frame, (80, 45), 28, (0, 0, 0), -1)
+        writer.write(frame)
+    writer.release()
+    probe = cv2.VideoCapture(str(source))
+    readable = probe.isOpened() and probe.read()[0]
+    probe.release()
+    if not readable:
+        pytest.skip("OpenCV cannot decode AVI in this environment")
+
+    dimensions = crop_video_file(source, output, eclipse=True, margin=0.0)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert output_header.frame_count == 2
+    assert dimensions[0] == dimensions[1]
+    assert (output_header.width, output_header.height) == dimensions
+    assert dimensions[0] >= 40

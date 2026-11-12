@@ -189,6 +189,39 @@ def test_square_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
     assert captured["square"] is True
 
 
+def test_eclipse_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--eclipse"],
+    )
+
+    assert cli.main() == 0
+    assert captured["eclipse"] is True
+
+
+def test_eclipse_option_conflicts_with_square(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "saturn.ser"), "--eclipse", "--square"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
 def test_explicit_output_name_is_kept(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
     source.write_bytes(b"")

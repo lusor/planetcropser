@@ -165,6 +165,7 @@ def crop_video_file(
     size_change_percent: float = 15.0,
     keep_all: bool = False,
     square: bool = False,
+    eclipse: bool = False,
     source_format: bool = False,
     return_stats: bool = False,
 ) -> tuple[int, int] | CropResult:
@@ -178,6 +179,8 @@ def crop_video_file(
         max_size,
         blackpoint_percent,
         size_change_percent,
+        eclipse=eclipse,
+        square=square,
     )
 
     capture = _capture(source_path)
@@ -227,6 +230,7 @@ def crop_video_file(
         blackpoint_percent=blackpoint_percent,
         size_change_percent=size_change_percent,
         keep_all=keep_all,
+        eclipse=eclipse,
         frame_label="video",
     )
     frame_count = len(disks)

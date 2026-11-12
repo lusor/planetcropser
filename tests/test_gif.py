@@ -309,3 +309,22 @@ def test_create_gif_from_video(tmp_path):
     with Image.open(output) as image:
         assert image.n_frames == 10
         assert image.info["duration"] == 100
+
+
+def test_create_gif_with_eclipse_uses_a_square_crop(tmp_path):
+    source = tmp_path / "eclipse.ser"
+    output = tmp_path / "eclipse.gif"
+    frames = []
+    for index in range(2):
+        frame = np.zeros((64, 64), dtype=np.uint8)
+        cv2.circle(frame, (32, 32), 14, 230, -1)
+        cv2.circle(frame, (32, 18 + index), 20, 0, -1)
+        frames.append(frame)
+    _write_ser(source, frames, 64, 64)
+
+    result = create_gif(source, output, duration=1.0, fps=10.0, eclipse=True, margin=0)
+
+    assert result.width == result.height
+    assert result.width >= 28
+    with Image.open(output) as image:
+        assert image.n_frames == 2

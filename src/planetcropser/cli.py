@@ -179,6 +179,14 @@ def main() -> int:
         help="crop a square using the larger detected width or height",
     )
     parser.add_argument(
+        "--eclipse",
+        action="store_true",
+        help=(
+            "fit the bright object's circular limb when it is partially "
+            "eclipsed and crop a square around that circle"
+        ),
+    )
+    parser.add_argument(
         "--gif",
         action="store_true",
         help="write an animated GIF instead of SER or video output",
@@ -267,6 +275,8 @@ def main() -> int:
     )
     if not args.gif and any(value is not None for value in gif_options):
         parser.error("--gif-* options require --gif")
+    if args.eclipse and args.square:
+        parser.error("--eclipse cannot be used with --square")
     if args.max_dropped_percent is not None and not args.delete:
         parser.error("--max-dropped-percent requires --delete")
     max_dropped_percent = (
@@ -282,6 +292,7 @@ def main() -> int:
         "size_change_percent": args.size_change_percent,
         "keep_all": args.keep_all,
         "square": args.square,
+        "eclipse": args.eclipse,
     }
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")

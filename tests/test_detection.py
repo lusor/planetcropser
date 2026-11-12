@@ -18,7 +18,7 @@ from planetcropser.ser import HEADER_SIZE, iter_frame_bytes, parse_header
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
-def _header(width, height, pixel_depth=8, little_endian=0):
+def _header(width, height, pixel_depth=8, little_endian=0, frame_count=1):
     raw = bytearray(HEADER_SIZE)
     raw[:14] = b"LUCAM-RECORDER"
     for offset, value in (
@@ -27,7 +27,7 @@ def _header(width, height, pixel_depth=8, little_endian=0):
         (26, width),
         (30, height),
         (34, pixel_depth),
-        (38, 1),
+        (38, frame_count),
     ):
         struct.pack_into("<I", raw, offset, value)
     return parse_header(bytes(raw))
@@ -35,6 +35,13 @@ def _header(width, height, pixel_depth=8, little_endian=0):
 def _disk_frame(radius, center=(80, 80), width=160, height=160):
     frame = np.zeros((height, width), dtype=np.uint8)
     cv2.circle(frame, center, radius, 220, -1)
+    return frame
+
+
+def _eclipse_frame(radius=20, center=(80, 80), occluder=None):
+    frame = _disk_frame(radius, center)
+    if occluder is not None:
+        cv2.circle(frame, occluder[0], occluder[1], 0, -1)
     return frame
 
 
@@ -554,3 +561,607 @@ def test_saturn_crop_uses_detected_box(tmp_path):
     assert dimensions[0] >= 232
     assert (output_header.width, output_header.height) == dimensions
     assert cropped[center_y, center_x] == 230
+
+
+def test_eclipse_detects_complete_and_occluded_circles():
+    header = _header(160, 160)
+    complete = _eclipse_frame(20)
+    occluded = _eclipse_frame(20, occluder=((80, 45), 28))
+
+    complete_box = detect_blackpoint_disk(complete.tobytes(), header)
+    occluded_box = detect_blackpoint_disk(occluded.tobytes(), header)
+    assert complete_box is not None
+    assert occluded_box is not None
+
+    complete_attempt = detection.detect_eclipse_circle(
+        complete.tobytes(), header, complete_box
+    )
+    occluded_attempt = detection.detect_eclipse_circle(
+        occluded.tobytes(), header, occluded_box
+    )
+
+    assert complete_attempt.circle is not None
+    assert complete_attempt.circle.arc_degrees >= 350
+    assert occluded_attempt.circle is not None
+    assert 90 <= occluded_attempt.circle.arc_degrees < 350
+    assert abs(complete_attempt.circle.radius - 20) <= 1
+    assert abs(occluded_attempt.circle.radius - 20) <= 1
+
+
+def test_eclipse_detects_a_circle_inside_a_bright_halo():
+    header = _header(160, 160)
+    frame = np.full((160, 160), 40, dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+
+    box = detect_blackpoint_disk(frame.tobytes(), header, blackpoint_percent=30)
+    assert box is not None
+    assert not box.clipped
+
+    attempt = detection.detect_eclipse_circle(frame.tobytes(), header, box)
+
+    assert attempt.circle is not None
+    assert abs(attempt.circle.radius - 20) <= 1
+    assert attempt.circle.arc_degrees >= 350
+
+
+def test_eclipse_detects_an_occluded_circle_inside_a_bright_halo():
+    header = _header(160, 160)
+    frame = np.full((160, 160), 40, dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+    cv2.circle(frame, (80, 45), 28, 0, -1)
+
+    box = detect_blackpoint_disk(frame.tobytes(), header, blackpoint_percent=30)
+    assert box is not None
+    assert not box.clipped
+
+    attempt = detection.detect_eclipse_circle(frame.tobytes(), header, box)
+
+    assert attempt.circle is not None
+    assert abs(attempt.circle.radius - 20) <= 1
+    assert 90 <= attempt.circle.arc_degrees < 350
+
+
+def test_eclipse_arc_ignores_a_bright_outer_ring():
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.circle(frame, (80, 80), 24, 160, -1)
+    cv2.circle(frame, (80, 80), 20, 220, -1)
+
+    arc = detection._circle_arc_degrees(
+        frame,
+        detection.CircleDetection(80, 80, 20, 0),
+        (0, 0, 159, 159),
+    )
+
+    assert arc == 0
+
+
+def test_eclipse_edge_filter_rejects_a_dark_high_contrast_candidate():
+    frame = np.zeros((20, 120), dtype=np.uint8)
+    frame[:, 50:60] = 20
+    frame[:, 80:90] = 100
+    frame[:, 90:] = 90
+
+    unfiltered = detection._local_contrast_edges(
+        frame,
+        (0.0, 0.0),
+        (0, 0, 119, 19),
+        2.0,
+        110.0,
+        angles=np.array([0.0]),
+    )
+    filtered = detection._local_contrast_edges(
+        frame,
+        (0.0, 0.0),
+        (0, 0, 119, 19),
+        2.0,
+        110.0,
+        min_inside=50.0,
+        angles=np.array([0.0]),
+    )
+
+    assert unfiltered is not None
+    assert filtered is not None
+    unfiltered_points, unfiltered_scores, _ = unfiltered
+    filtered_points, filtered_scores, _ = filtered
+    assert abs(unfiltered_points[0, 0] - 60.0) <= 1.0
+    assert abs(filtered_points[0, 0] - 90.0) <= 1.0
+    assert unfiltered_scores[0] > filtered_scores[0]
+
+
+def test_eclipse_edge_filter_does_not_fall_back_to_dark_candidates():
+    frame = np.zeros((20, 120), dtype=np.uint8)
+    frame[:, 50:60] = 20
+
+    edges = detection._local_contrast_edges(
+        frame,
+        (0.0, 0.0),
+        (0, 0, 119, 19),
+        2.0,
+        110.0,
+        min_inside=50.0,
+        angles=np.array([0.0]),
+    )
+
+    assert edges is None
+
+
+def test_eclipse_edge_filter_uses_box_p95_brightness(monkeypatch):
+    header = _header(160, 160)
+    frame = np.zeros((160, 160), dtype=np.uint8)
+    cv2.rectangle(frame, (50, 50), (110, 110), 200, -1)
+    box = detect_blackpoint_disk(frame.tobytes(), header)
+    assert box is not None
+
+    observed: list[float] = []
+
+    def record_min_inside(*args, **kwargs):
+        observed.append(kwargs["min_inside"])
+        return None
+
+    monkeypatch.setattr(detection, "_local_contrast_edges", record_min_inside)
+
+    attempt = detection.detect_eclipse_circle(frame.tobytes(), header, box)
+
+    assert attempt.circle is None
+    assert observed
+    assert all(value == pytest.approx(100.0) for value in observed)
+
+
+def test_eclipse_circle_detection_does_not_use_hough(monkeypatch):
+    header = _header(160, 160)
+    frame = _eclipse_frame(20)
+    box = detect_blackpoint_disk(frame.tobytes(), header)
+    assert box is not None
+
+    def fail(*args, **kwargs):
+        raise AssertionError("Hough circle detection must not be used")
+
+    monkeypatch.setattr(detection.cv2, "HoughCircles", fail)
+
+    attempt = detection.detect_eclipse_circle(frame.tobytes(), header, box)
+
+    assert attempt.circle is not None
+    assert abs(attempt.circle.radius - 20) <= 1
+
+
+def test_eclipse_detects_the_same_circle_for_16_bit_pixels():
+    header8 = _header(160, 160)
+    header16 = _header(160, 160, pixel_depth=16)
+    frame8 = _eclipse_frame(20)
+    frame16 = frame8.astype("<u2") * 257
+
+    box8 = detect_blackpoint_disk(frame8.tobytes(), header8)
+    box16 = detect_blackpoint_disk(frame16.tobytes(), header16)
+    assert box8 is not None
+    assert box16 is not None
+
+    circle8 = detection.detect_eclipse_circle(frame8.tobytes(), header8, box8)
+    circle16 = detection.detect_eclipse_circle(frame16.tobytes(), header16, box16)
+
+    assert circle8.circle is not None
+    assert circle16.circle is not None
+    assert abs(circle8.circle.x - circle16.circle.x) <= 0.5
+    assert abs(circle8.circle.y - circle16.circle.y) <= 0.5
+    assert abs(circle8.circle.radius - circle16.circle.radius) <= 0.5
+
+
+def test_eclipse_rejects_a_circle_radius_change():
+    header = _header(160, 160)
+    previous_frame = _eclipse_frame(20)
+    changed_frame = _eclipse_frame(24)
+    previous_box = detect_blackpoint_disk(previous_frame.tobytes(), header)
+    changed_box = detect_blackpoint_disk(changed_frame.tobytes(), header)
+    assert previous_box is not None
+    assert changed_box is not None
+    previous = detection.detect_eclipse_circle(
+        previous_frame.tobytes(), header, previous_box
+    )
+    assert previous.circle is not None
+
+    attempt = detection.detect_eclipse_circle(
+        changed_frame.tobytes(),
+        header,
+        changed_box,
+        previous.circle,
+        size_change_percent=10,
+    )
+
+    assert attempt.circle is None
+    assert attempt.radius_rejected
+    assert attempt.fitted is not None
+    assert "circle radius changed" in (attempt.reason or "")
+
+
+def test_eclipse_candidate_ranking_uses_contrast_without_a_center_prior():
+    previous = detection.CircleDetection(80, 80, 20, 360)
+    nearby = detection._CircleCandidate(
+        detection.CircleDetection(81, 80, 19.5, 360),
+        30,
+        40,
+        0.5,
+        0.40,
+    )
+    far_center = detection._CircleCandidate(
+        detection.CircleDetection(70, 80, 20.1, 360),
+        30,
+        40,
+        0.5,
+        0.45,
+    )
+    far_radius = detection._CircleCandidate(
+        detection.CircleDetection(81, 80, 22, 360),
+        30,
+        40,
+        0.5,
+        0.45,
+    )
+
+    chosen = detection._select_circle_candidate(
+        [far_center, far_radius, nearby], previous, 15.0
+    )
+
+    assert chosen is far_center
+
+
+def test_eclipse_candidate_ranking_prefers_an_in_window_radius_as_a_tie_breaker():
+    previous = detection.CircleDetection(80, 80, 20, 360)
+    nearby = detection._CircleCandidate(
+        detection.CircleDetection(81, 80, 19.5, 360),
+        30,
+        40,
+        0.5,
+        0.45,
+    )
+    far_radius = detection._CircleCandidate(
+        detection.CircleDetection(81, 80, 22, 360),
+        30,
+        40,
+        0.5,
+        0.45,
+    )
+
+    chosen = detection._select_circle_candidate(
+        [far_radius, nearby], previous, 15.0
+    )
+
+    assert chosen is nearby
+
+
+def test_eclipse_candidate_ranking_keeps_a_far_circle_for_radius_rejection():
+    previous = detection.CircleDetection(80, 80, 20, 360)
+    far = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 24, 360),
+        30,
+        40,
+        0.5,
+        0.40,
+    )
+
+    chosen = detection._select_circle_candidate([far], previous, 10.0)
+
+    assert chosen is far
+
+
+def test_eclipse_candidate_ranking_prefers_arc_support_at_similar_contrast():
+    complete = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 20, 360),
+        30,
+        40,
+        0.5,
+        0.88,
+    )
+    partial = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 20, 180),
+        30,
+        40,
+        0.5,
+        0.90,
+    )
+
+    chosen = detection._select_circle_candidate(
+        [partial, complete], None, 15.0, expected_radius=20.0
+    )
+
+    assert chosen is complete
+
+
+def test_eclipse_candidate_ranking_penalizes_a_distant_radius():
+    near = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 20, 360),
+        30,
+        40,
+        0.5,
+        0.40,
+    )
+    far = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 24, 360),
+        30,
+        40,
+        0.5,
+        0.45,
+    )
+
+    chosen = detection._select_circle_candidate(
+        [far, near], None, 15.0, expected_radius=20.0
+    )
+
+    assert chosen is near
+
+
+def test_eclipse_center_candidates_follow_the_previous_box_position():
+    previous_box = Detection(80, 80, 40, 40)
+    previous = detection.CircleDetection(70, 80, 20, 360)
+    box = Detection(100, 100, 60, 60)
+
+    centers, _ = detection._eclipse_center_candidates(
+        box, previous, previous_box
+    )
+
+    assert centers[0] == pytest.approx((85.0, 100.0))
+    assert detection._eclipse_center_candidates(box, None, None)[0][0] == (
+        box.x,
+        box.y,
+    )
+
+
+def test_eclipse_allows_an_arc_increase_relative_to_the_larger_arc():
+    previous = detection.CircleDetection(80, 80, 20, 182)
+    circle = detection.CircleDetection(80, 80, 20, 213)
+
+    attempt = detection._circle_attempt_from_circle(circle, previous, 15.0)
+
+    assert attempt.circle is circle
+    assert not attempt.arc_change_rejected
+
+
+def test_eclipse_rejects_a_large_visible_arc_change():
+    header = _header(160, 160)
+    complete = _eclipse_frame(20)
+    occluded = _eclipse_frame(20, occluder=((80, 45), 28))
+    complete_box = detect_blackpoint_disk(complete.tobytes(), header)
+    occluded_box = detect_blackpoint_disk(occluded.tobytes(), header)
+    assert complete_box is not None
+    assert occluded_box is not None
+    previous = detection.detect_eclipse_circle(
+        complete.tobytes(), header, complete_box
+    )
+    assert previous.circle is not None
+
+    attempt = detection.detect_eclipse_circle(
+        occluded.tobytes(),
+        header,
+        occluded_box,
+        previous.circle,
+        previous_box=complete_box,
+        size_change_percent=15.0,
+    )
+
+    assert attempt.circle is None
+    assert attempt.arc_change_rejected
+    assert attempt.fitted is not None
+    assert "visible arc changed" in (attempt.reason or "")
+
+
+def test_eclipse_reacquires_a_new_radius_after_a_consistent_frame(monkeypatch):
+    header = _header(160, 160)
+    frames = [b"frame-1", b"frame-2", b"frame-3"]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    attempts = iter(
+        (
+            detection._CircleAttempt(
+                circle=detection.CircleDetection(80, 80, 20, 360)
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30, 300),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30.5, 300),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: next(attempts),
+    )
+
+    disks, _ = detect_file_frames(
+        lambda: iter(frames),
+        header,
+        frame_count=len(frames),
+        eclipse=True,
+    )
+
+    assert disks[0] is not None
+    assert disks[0].width == pytest.approx(40.0)
+    assert disks[1] is None
+    assert disks[2] is not None
+    assert disks[2].width == pytest.approx(61.0)
+
+
+def test_eclipse_does_not_reacquire_an_inconsistent_radius(monkeypatch):
+    header = _header(160, 160)
+    frames = [b"frame-1", b"frame-2", b"frame-3"]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    attempts = iter(
+        (
+            detection._CircleAttempt(
+                circle=detection.CircleDetection(80, 80, 20, 360)
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30, 300),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 40, 300),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: next(attempts),
+    )
+
+    disks, _ = detect_file_frames(
+        lambda: iter(frames),
+        header,
+        frame_count=len(frames),
+        eclipse=True,
+    )
+
+    assert disks[0] is not None
+    assert disks[1] is None
+    assert disks[2] is None
+
+
+def test_eclipse_first_eligible_frame_without_a_circle_is_fatal(monkeypatch):
+    header = _header(160, 160)
+    frames = [_eclipse_frame(20), _eclipse_frame(20)]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: detection._CircleAttempt(
+            reason="no circular limb was found in the detected box"
+        ),
+    )
+
+    with pytest.raises(ValueError, match="No circle detected in the first SER frame"):
+        detect_file_frames(
+            lambda: (frame.tobytes() for frame in frames),
+            header,
+            frame_count=len(frames),
+            eclipse=True,
+            keep_all=True,
+            frame_label="SER",
+        )
+
+
+def test_eclipse_keep_all_uses_previous_circle_for_circle_failures(monkeypatch):
+    header = _header(160, 160)
+    frames = [b"frame-1", b"frame-2", b"frame-3", b"frame-4"]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    attempts = iter(
+        (
+            detection._CircleAttempt(
+                circle=detection.CircleDetection(80, 80, 20, 360)
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30, 360),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(70, 80, 10, 45),
+                arc_rejected=True,
+                reason="detected circle has only 45° of visible arc",
+            ),
+            detection._CircleAttempt(reason="no circular limb was found"),
+        )
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: next(attempts),
+    )
+
+    disks, _ = detect_file_frames(
+        lambda: iter(frames),
+        header,
+        frame_count=len(frames),
+        eclipse=True,
+        keep_all=True,
+    )
+
+    assert disks[0] is not None and not disks[0].estimated
+    assert (disks[0].x, disks[0].y, disks[0].width) == (80, 80, 40)
+    assert disks[1] is not None and disks[1].estimated
+    assert (disks[1].x, disks[1].y, disks[1].width) == (80, 80, 40)
+    assert disks[2] is not None and disks[2].estimated
+    assert (disks[2].x, disks[2].y, disks[2].width) == (70, 80, 20)
+    assert disks[3] is not None and disks[3].estimated
+    assert (disks[3].x, disks[3].y, disks[3].width) == (80, 80, 40)
+
+
+def test_eclipse_drops_circle_failures_without_keep_all(monkeypatch):
+    header = _header(160, 160)
+    frames = [b"frame-1", b"frame-2", b"frame-3"]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    attempts = iter(
+        (
+            detection._CircleAttempt(
+                circle=detection.CircleDetection(80, 80, 20, 360)
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30, 360),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+            detection._CircleAttempt(reason="no circular limb was found"),
+        )
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: next(attempts),
+    )
+
+    disks, _ = detect_file_frames(
+        lambda: iter(frames),
+        header,
+        frame_count=len(frames),
+        eclipse=True,
+    )
+
+    assert disks[0] is not None
+    assert disks[1] is None
+    assert disks[2] is None
+
+
+def test_eclipse_crop_writes_a_square_ser(tmp_path):
+    frames = [
+        _eclipse_frame(20, occluder=((80, 45), 28)),
+        _eclipse_frame(20, occluder=((80, 45), 28)),
+    ]
+    source = tmp_path / "eclipse.ser"
+    output = tmp_path / "eclipse-cropped.ser"
+    source.write_bytes(
+        _header(160, 160, frame_count=len(frames)).raw
+        + b"".join(frame.tobytes() for frame in frames)
+    )
+
+    dimensions = crop_ser_file(source, output, eclipse=True, margin=0.0)
+
+    output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
+    assert output_header.frame_count == len(frames)
+    assert dimensions[0] == dimensions[1]
+    assert (output_header.width, output_header.height) == dimensions
+    assert dimensions[0] >= 40

@@ -95,6 +95,9 @@ def _validate_options(
     max_size: int | None,
     blackpoint_percent: float,
     size_change_percent: float,
+    *,
+    eclipse: bool = False,
+    square: bool = False,
 ) -> None:
     if not math.isfinite(margin) or margin < 0:
         raise ValueError("Margin must be non-negative")
@@ -104,6 +107,8 @@ def _validate_options(
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
     if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
         raise ValueError("Size change percent must be at least 0 and less than 100")
+    if eclipse and square:
+        raise ValueError("--square cannot be used with --eclipse")
 
 
 def _detect_frames(
@@ -116,6 +121,7 @@ def _detect_frames(
     blackpoint_percent: float,
     size_change_percent: float,
     keep_all: bool,
+    eclipse: bool,
     frame_label: str,
 ) -> list[Detection | None]:
     disks, _ = detect_file_frames(
@@ -127,6 +133,7 @@ def _detect_frames(
         blackpoint_percent=blackpoint_percent,
         size_change_percent=size_change_percent,
         keep_all=keep_all,
+        eclipse=eclipse,
         frame_label=frame_label,
     )
     return disks
@@ -211,6 +218,7 @@ def crop_ser_file(
     keep_all: bool = False,
     swap_endianness: bool = False,
     square: bool = False,
+    eclipse: bool = False,
     return_stats: bool = False,
 ) -> tuple[int, int] | CropResult:
     source_path = Path(source)
@@ -222,6 +230,8 @@ def crop_ser_file(
         max_size,
         blackpoint_percent,
         size_change_percent,
+        eclipse=eclipse,
+        square=square,
     )
 
     with source_path.open("rb") as input_file:
@@ -247,6 +257,7 @@ def crop_ser_file(
             blackpoint_percent=blackpoint_percent,
             size_change_percent=size_change_percent,
             keep_all=keep_all,
+            eclipse=eclipse,
             frame_label="SER",
         )
         trailing = input_file.read()
