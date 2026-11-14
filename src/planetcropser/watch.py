@@ -45,6 +45,37 @@ VIDEO_SUFFIXES = {
 }
 
 
+class _LogSpacing:
+    __slots__ = ("seen", "waiting")
+
+    def __init__(self) -> None:
+        self.seen = False
+        self.waiting = False
+
+
+def _mark_message(spacing: _LogSpacing) -> None:
+    spacing.seen = True
+    spacing.waiting = False
+
+
+def _log_message(
+    spacing: _LogSpacing,
+    level: int,
+    message: str,
+    *args: object,
+) -> None:
+    logger.log(level, message, *args)
+    _mark_message(spacing)
+
+
+def _log_waiting(spacing: _LogSpacing, source: Path, reason: str | None) -> None:
+    if spacing.seen and not spacing.waiting:
+        logger.info("")
+    logger.info("Waiting for %s: %s", source, reason)
+    spacing.seen = True
+    spacing.waiting = True
+
+
 def _open_file_identities() -> set[tuple[int, int]]:
     """Collect (device, inode) pairs for regular files open on Linux."""
     identities: set[tuple[int, int]] = set()
@@ -254,6 +285,7 @@ def process_pending_files(
     existing: set[str] | None = None,
     created_outputs: set[str] | None = None,
     now: float | None = None,
+    _log_spacing: _LogSpacing | None = None,
     **crop_options,
 ) -> int:
     """Process every complete, unprocessed file in a directory once.
@@ -268,6 +300,7 @@ def process_pending_files(
     processed_paths = seen if seen is not None else set()
     existing_paths = set() if existing is None else existing
     output_paths = set() if created_outputs is None else created_outputs
+    spacing = _LogSpacing() if _log_spacing is None else _log_spacing
     current_time = time.time() if now is None else now
     open_identities = _open_file_identities()
     processed = 0
@@ -277,7 +310,12 @@ def process_pending_files(
             continue
         destination = output_path_for(source, source_format, winjupos)
         if destination.exists():
-            logger.info("Skipping %s: output already exists", source)
+            _log_message(
+                spacing,
+                logging.INFO,
+                "Skipping %s: output already exists",
+                source,
+            )
             processed_paths.add(key)
             continue
         complete, reason = check_file_complete(
@@ -287,10 +325,10 @@ def process_pending_files(
             open_identities=open_identities,
         )
         if not complete:
-            logger.info("Waiting for %s: %s", source, reason)
+            _log_waiting(spacing, source, reason)
             continue
         logger.info("")
-        logger.info("Processing %s", source)
+        _log_message(spacing, logging.INFO, "Processing %s", source)
         try:
             _process_file(
                 source,
@@ -301,9 +339,16 @@ def process_pending_files(
                 crop_options=crop_options,
             )
         except Exception as exc:
-            logger.error("Failed to process %s: %s", source, exc)
+            _log_message(
+                spacing,
+                logging.ERROR,
+                "Failed to process %s: %s",
+                source,
+                exc,
+            )
             processed_paths.add(key)
             continue
+        _mark_message(spacing)
         output_paths.add(str(destination.resolve()))
         processed_paths.add(key)
         processed += 1
@@ -330,7 +375,13 @@ def watch_directory(
         existing = {str(entry.resolve()) for entry in watch_path.iterdir()}
     except OSError:
         existing = set()
-    logger.info("Watching %s for new SER and video files", watch_path)
+    spacing = _LogSpacing()
+    _log_message(
+        spacing,
+        logging.INFO,
+        "Watching %s for new SER and video files",
+        watch_path,
+    )
     seen: set[str] = set()
     created_outputs: set[str] = set()
     iterations = 0
@@ -346,6 +397,7 @@ def watch_directory(
             seen=seen,
             existing=existing,
             created_outputs=created_outputs,
+            _log_spacing=spacing,
             **crop_options,
         )
         time.sleep(sleep_seconds)

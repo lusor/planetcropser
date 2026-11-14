@@ -195,6 +195,81 @@ def test_process_pending_logs_incomplete_files(tmp_path, caplog):
     assert processed == 0
     assert "Waiting for" in caplog.text
     assert "modified" in caplog.text
+    assert [record.message for record in caplog.records][0].startswith(
+        "Waiting for"
+    )
+
+
+def test_consecutive_waiting_logs_share_one_blank_line(
+    monkeypatch, tmp_path, caplog
+):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    created = False
+
+    def create_file(_seconds):
+        nonlocal created
+        if not created:
+            _write_ser(source, [frame], 100, 100)
+            created = True
+
+    monkeypatch.setattr(watch.time, "sleep", create_file)
+
+    watch.watch_directory(tmp_path, max_iterations=3, sleep_seconds=0)
+
+    messages = [record.message for record in caplog.records]
+    assert messages[0].startswith("Watching")
+    assert messages[1] == ""
+    assert messages[2].startswith("Waiting for")
+    assert messages[3].startswith("Waiting for")
+    assert sum(message == "" for message in messages) == 1
+
+
+def test_waiting_after_processing_has_a_blank_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    complete = tmp_path / "a.ser"
+    incomplete = tmp_path / "b.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(complete, [frame], 100, 100)
+    _age(complete)
+    _write_ser(incomplete, [frame], 100, 100)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    messages = [record.message for record in caplog.records]
+    assert processed == 1
+    assert messages[1].startswith("Processing")
+    assert messages[2].startswith("Wrote")
+    assert messages[3] == ""
+    assert messages[4].startswith("Waiting for")
+
+
+def test_waiting_after_failure_has_a_blank_line(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    failing = tmp_path / "a.ser"
+    incomplete = tmp_path / "b.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(failing, [frame], 100, 100)
+    _age(failing)
+    _write_ser(incomplete, [frame], 100, 100)
+
+    def fail(*_args, **_kwargs):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(watch, "process_file", fail)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    messages = [record.message for record in caplog.records]
+    assert processed == 0
+    assert messages[1].startswith("Processing")
+    assert messages[2].startswith("Failed to process")
+    assert messages[3] == ""
+    assert messages[4].startswith("Waiting for")
 
 
 def test_process_pending_skips_existing_outputs(tmp_path):
