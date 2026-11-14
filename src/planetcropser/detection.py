@@ -15,6 +15,13 @@ from .ser import SerHeader, decode_frame
 
 logger = logging.getLogger(__name__)
 
+BAYER_IDS = (8, 9, 10, 11)
+BAYER_CODES = {
+    8: cv2.COLOR_BayerBG2BGR,
+    9: cv2.COLOR_BayerGB2BGR,
+    10: cv2.COLOR_BayerGR2BGR,
+    11: cv2.COLOR_BayerRG2BGR,
+}
 _ECLIPSE_RADIUS_CHANGE_PERCENT = 3.0
 _ECLIPSE_COARSE_ANGLES = 24
 _ECLIPSE_COARSE_RADIUS_STEP = 2.0
@@ -96,7 +103,9 @@ def _gray(frame: bytes, header: SerHeader) -> np.ndarray:
     image = decode_frame(frame, header)
     if not image.dtype.isnative:
         image = image.astype(image.dtype.newbyteorder("="))
-    if header.channels == 1:
+    if header.color_id in BAYER_IDS:
+        image = cv2.cvtColor(image, BAYER_CODES[header.color_id])
+    elif header.channels == 1:
         return image
     code = cv2.COLOR_RGB2GRAY if header.color_id == 100 else cv2.COLOR_BGR2GRAY
     return cv2.cvtColor(image, code)

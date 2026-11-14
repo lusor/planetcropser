@@ -13,7 +13,9 @@ the recording.
 Frames are cropped at their decoded pixel scale; they are never resized. For
 SER input, the original header is copied; width, height, and frame count are
 updated for the output. Bayer SER crops are aligned to even dimensions and even
-offsets so the Bayer pattern stays intact. Source capture-time fields and
+offsets so the Bayer pattern stays intact. Bayer SER frames are debayered before
+detection so the bright-object threshold uses color luminance, but crops are
+written from the original Bayer pixels. Source capture-time fields and
 timestamps for retained frames are preserved, while timestamp entries for
 dropped frames are removed. SER files may have no trailing data or exactly one
 8-byte timestamp per frame; other trailing lengths are rejected. For video input,

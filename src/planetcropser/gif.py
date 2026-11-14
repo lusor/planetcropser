@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .detection import Detection
+from .detection import BAYER_CODES, BAYER_IDS, Detection
 from .processing import (
     _crop_array,
     _crop_size,
@@ -34,13 +34,6 @@ from .ser import (
 )
 from .video import _capture, _frame_layout
 
-_BAYER_IDS = (8, 9, 10, 11)
-_BAYER_CODES = {
-    8: cv2.COLOR_BayerBG2BGR,
-    9: cv2.COLOR_BayerGB2BGR,
-    10: cv2.COLOR_BayerGR2BGR,
-    11: cv2.COLOR_BayerRG2BGR,
-}
 _WHITE_BALANCE_MODES = {"none", "gray-world", "white-patch"}
 
 
@@ -105,7 +98,7 @@ def _select_frame_indices(indices: list[int], count: int) -> list[int]:
 
 def _to_rgb_float(image: np.ndarray, color_id: int, bayer: bool) -> np.ndarray:
     if bayer:
-        bgr = cv2.cvtColor(image, _BAYER_CODES[color_id])
+        bgr = cv2.cvtColor(image, BAYER_CODES[color_id])
         return bgr[..., ::-1].astype(np.float32, copy=False)
     if image.ndim == 2:
         rgb = np.repeat(image[..., None], 3, axis=2)
@@ -120,7 +113,7 @@ def _white_balance_mode(
     color_id: int,
     white_balance: str | tuple[float, float, float] | None,
 ) -> str | tuple[float, float, float]:
-    if color_id in _BAYER_IDS:
+    if color_id in BAYER_IDS:
         return "gray-world" if white_balance is None else white_balance
     if isinstance(white_balance, tuple):
         if color_id == 0:
@@ -307,7 +300,7 @@ def _ser_frames(
                     image,
                     disk,
                     crop_size,
-                    header.color_id in _BAYER_IDS,
+                    header.color_id in BAYER_IDS,
                 )
 
     return frames
@@ -365,7 +358,7 @@ def _write_animations(
     stretch_percent: float,
     fps: float,
 ) -> None:
-    bayer = color_id in _BAYER_IDS
+    bayer = color_id in BAYER_IDS
     gains, scale = _gains_and_scale(
         frames,
         color_id,
@@ -440,7 +433,7 @@ def _gif_ser_file(
         valid,
         margin,
         square,
-        align_to_even=header.color_id in _BAYER_IDS,
+        align_to_even=header.color_id in BAYER_IDS,
     )
     white_balance_mode = _white_balance_mode(header.color_id, white_balance)
     _write_animations(

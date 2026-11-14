@@ -18,11 +18,18 @@ from planetcropser.ser import HEADER_SIZE, iter_frame_bytes, parse_header
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
-def _header(width, height, pixel_depth=8, little_endian=0, frame_count=1):
+def _header(
+    width,
+    height,
+    pixel_depth=8,
+    little_endian=0,
+    frame_count=1,
+    color_id=0,
+):
     raw = bytearray(HEADER_SIZE)
     raw[:14] = b"LUCAM-RECORDER"
     for offset, value in (
-        (18, 0),
+        (18, color_id),
         (22, little_endian),
         (26, width),
         (30, height),
@@ -31,6 +38,16 @@ def _header(width, height, pixel_depth=8, little_endian=0, frame_count=1):
     ):
         struct.pack_into("<I", raw, offset, value)
     return parse_header(bytes(raw))
+
+
+def _bayer_mosaic(rgb):
+    raw = np.empty(rgb.shape[:2], dtype=rgb.dtype)
+    raw[0::2, 0::2] = rgb[0::2, 0::2, 0]
+    raw[0::2, 1::2] = rgb[0::2, 1::2, 1]
+    raw[1::2, 0::2] = rgb[1::2, 0::2, 1]
+    raw[1::2, 1::2] = rgb[1::2, 1::2, 2]
+    return raw
+
 
 def _disk_frame(radius, center=(80, 80), width=160, height=160):
     frame = np.zeros((height, width), dtype=np.uint8)
@@ -152,7 +169,7 @@ def test_blackpoint_measures_saturn1_frame_one():
     disk = detect_blackpoint_disk(frame, header)
 
     assert disk is not None
-    assert (disk.width, disk.height) == (141, 62)
+    assert (disk.width, disk.height) == (141, 63)
     assert is_fully_inside_frame(disk, header.width, header.height)
 
 
@@ -301,6 +318,70 @@ def test_detection_normalizes_big_endian_pixels_without_changing_values():
     little_disk = detect_blackpoint_disk(little_frame, little_header)
     big_disk = detect_blackpoint_disk(big_frame, big_header)
     assert little_disk == big_disk
+
+
+@pytest.mark.parametrize(
+    ("pixel_depth", "dtype", "colors"),
+    [
+        (8, np.uint8, (200, 100, 50)),
+        (16, np.uint16, (50000, 25000, 12500)),
+    ],
+)
+def test_detection_debayers_bayer_frames_before_grayscale(
+    pixel_depth, dtype, colors
+):
+    rgb = np.full((8, 8, 3), colors, dtype=dtype)
+    bayer = _bayer_mosaic(rgb)
+    header = _header(8, 8, pixel_depth=pixel_depth, color_id=8)
+    if pixel_depth == 16:
+        bayer_bytes = bayer.astype("<u2").tobytes()
+    else:
+        bayer_bytes = bayer.tobytes()
+
+    gray = detection._gray(bayer_bytes, header)
+
+    bgr = cv2.cvtColor(bayer, detection.BAYER_CODES[8])
+    expected = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    np.testing.assert_array_equal(gray, expected)
+
+    bgr_header = _header(8, 8, pixel_depth=pixel_depth, color_id=101)
+    if pixel_depth == 16:
+        bgr_bytes = bgr.astype("<u2").tobytes()
+    else:
+        bgr_bytes = bgr.tobytes()
+    bgr_gray = detection._gray(bgr_bytes, bgr_header)
+    np.testing.assert_array_equal(gray, bgr_gray)
+
+
+def test_detection_debayers_big_endian_16_bit_bayer_frames():
+    rgb = np.full((8, 8, 3), (50000, 25000, 12500), dtype=np.uint16)
+    bayer = _bayer_mosaic(rgb)
+    big_header = _header(8, 8, pixel_depth=16, little_endian=1, color_id=8)
+    little_header = _header(8, 8, pixel_depth=16, little_endian=0, color_id=8)
+
+    big_gray = detection._gray(bayer.astype(">u2").tobytes(), big_header)
+    little_gray = detection._gray(
+        bayer.astype("<u2").tobytes(), little_header
+    )
+
+    assert big_gray.dtype.isnative
+    np.testing.assert_array_equal(big_gray, little_gray)
+
+
+def test_blackpoint_detects_object_in_bayer_frame():
+    rgb = np.zeros((64, 64, 3), dtype=np.uint8)
+    cv2.circle(rgb, (32, 32), 10, (230, 0, 0), -1)
+    frame = _bayer_mosaic(rgb)
+    header = _header(64, 64, color_id=8)
+
+    disk = detect_blackpoint_disk(frame.tobytes(), header)
+
+    assert disk is not None
+    assert abs(disk.x - 32) < 1
+    assert abs(disk.y - 32) < 1
+    assert 18 <= disk.width <= 23
+    assert 18 <= disk.height <= 23
+    assert is_fully_inside_frame(disk, 64, 64)
 
 
 def test_detection_logs_specific_drop_reasons(caplog):
