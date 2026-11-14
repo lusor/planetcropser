@@ -327,6 +327,25 @@ def test_non_video_files_are_ignored(tmp_path):
     assert not (tmp_path / "notes_cropped.ser").exists()
 
 
+def test_text_manifests_are_not_probed_as_video(monkeypatch, tmp_path):
+    source = tmp_path / "frames.txt"
+    source.write_text("\n".join(f"frame_{index:04d}.tif" for index in range(32)))
+    _age(source)
+    probed = []
+
+    def fake_video_is_readable(path):
+        probed.append(path)
+        return True
+
+    monkeypatch.setattr(watch, "_video_is_readable", fake_video_is_readable)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    assert processed == 0
+    assert probed == []
+    assert not (tmp_path / "frames_cropped.ser").exists()
+
+
 def test_cropped_names_are_not_skipped_in_general(tmp_path):
     source = tmp_path / "saturn_cropped.ser"
     output = tmp_path / "saturn_cropped_cropped.ser"

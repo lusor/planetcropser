@@ -180,8 +180,11 @@ centisecond delay and plays at about 33.33 fps. Use a frame rate that divides
 Pass a directory with `--watch` to poll it for new `.ser` and OpenCV-readable
 video files. Video inputs are recognized by decoding them with OpenCV, not only
 by their extension, so uncommon container extensions work when OpenCV can read
-them. Only files that appear after the watcher starts are considered; files
-already present at startup are never processed, regardless of their timestamps.
+them. Files with an unrecognized extension whose initial content is valid text
+are skipped before that probe, because OpenCV can mistake large text files for
+text-mode video. Only files that appear after the watcher starts are considered;
+files already present at startup are never processed, regardless of their
+timestamps.
 Each new file is processed with the same options and default output name as a
 normal run. Hidden files, symlinks, and `.gif` files are ignored. Outputs
 written by the watcher are skipped on later scans, but other `*_cropped.*` files

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import logging
 import math
 import stat
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 SLEEP_SECONDS = 10.0
 STABLE_SECONDS = 10.0
+TEXT_SAMPLE_SIZE = 4096
+TEXT_PRINTABLE_RATIO = 0.9
 VIDEO_SUFFIXES = {
     ".3gp",
     ".avi",
@@ -110,6 +113,28 @@ def _video_is_complete(path: Path, size: int) -> str | None:
     return None
 
 
+def _looks_like_text(path: Path) -> bool:
+    try:
+        with path.open("rb") as source:
+            sample = source.read(TEXT_SAMPLE_SIZE)
+    except OSError:
+        return False
+    if not sample or b"\x00" in sample:
+        return False
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        text = decoder.decode(sample)
+    except UnicodeDecodeError:
+        return False
+    if not text:
+        return False
+    printable = sum(
+        character.isprintable() or character in "\t\n\r\f\v\x1b"
+        for character in text
+    )
+    return printable / len(text) >= TEXT_PRINTABLE_RATIO
+
+
 def _video_is_readable(path: Path) -> bool:
     capture = cv2.VideoCapture(str(path))
     try:
@@ -181,12 +206,9 @@ def _candidate_files(directory: Path) -> list[Path]:
         suffix = entry.suffix.lower()
         if suffix == ".gif":
             continue
-        if (
-            suffix != ".ser"
-            and suffix not in VIDEO_SUFFIXES
-            and not _video_is_readable(entry)
-        ):
-            continue
+        if suffix != ".ser" and suffix not in VIDEO_SUFFIXES:
+            if _looks_like_text(entry) or not _video_is_readable(entry):
+                continue
         candidates.append(entry)
 
     def sort_key(item: Path) -> tuple[float, str]:
