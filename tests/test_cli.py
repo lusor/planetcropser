@@ -59,6 +59,48 @@ def test_winjupos_naming_is_on_by_default(monkeypatch, tmp_path):
     )
 
 
+def test_eclipse_disables_winjupos_naming_by_default(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    fixture = Path(__file__).parent / "fixtures" / "saturn1_frame1.ser"
+    source.write_bytes(fixture.read_bytes())
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--eclipse"]
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == str(tmp_path / "saturn_cropped.ser")
+
+
+def test_eclipse_respects_explicit_winjupos(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    fixture = Path(__file__).parent / "fixtures" / "saturn1_frame1.ser"
+    source.write_bytes(fixture.read_bytes())
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured["output"] = output_path
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--eclipse", "--winjupos"],
+    )
+
+    assert cli.main() == 0
+    assert captured["output"] == str(
+        tmp_path / "2026-09-22-2253_9_saturn_cropped.ser"
+    )
+
+
 def test_winjupos_option_uses_mid_capture_time_for_ser(monkeypatch, tmp_path):
     source = tmp_path / "saturn.ser"
     start = datetime(2026, 9, 22, 22, 53, 52, tzinfo=timezone.utc)
@@ -413,6 +455,44 @@ def test_winjupos_option_is_forwarded_to_watch_directory(monkeypatch, tmp_path):
         sys,
         "argv",
         ["planetcropser", str(tmp_path), "--watch", "--winjupos"],
+    )
+
+    assert cli.main() == 0
+    assert captured["winjupos"] is True
+
+
+def test_eclipse_disables_winjupos_for_watch_directory(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path), "--watch", "--eclipse"],
+    )
+
+    assert cli.main() == 0
+    assert captured["winjupos"] is False
+
+
+def test_eclipse_respects_explicit_winjupos_for_watch_directory(
+    monkeypatch, tmp_path
+):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path), "--watch", "--eclipse", "--winjupos"],
     )
 
     assert cli.main() == 0

@@ -61,7 +61,9 @@ argument; an explicit output path takes precedence. The capture time comes from
 an existing WinJUPOS timestamp in the source filename, otherwise from a SER
 header's UTC start time (adjusted to the midpoint when frame timestamps are
 available), otherwise from the source file's modification time. Pass
-`--no-winjupos` to use `input_cropped.ser` instead. With `--source-format`,
+`--no-winjupos` to use `input_cropped.ser` instead. With `--eclipse`, WinJUPOS
+naming is disabled by default unless you explicitly pass `--winjupos`. With
+`--source-format`,
 video input keeps the source extension instead of `.ser`, and an explicit output
 path must use the source extension. SER input remains SER, so its header
 metadata is still preserved. Video output depends on the codecs available to
@@ -124,7 +126,8 @@ agrees. If no circle is found in the first eligible frame, processing fails and
 writes no output. Later circle failures drop the frame, or with `--keep-all`
 reuse the previous circle; a fitted circle with too little arc or a rejected arc
 change is kept as an estimated fallback. `--eclipse` works with SER, video, GIF,
-and watch modes, and cannot be combined with `--square`.
+and watch modes, cannot be combined with `--square`, and disables WinJUPOS
+output naming unless `--winjupos` is explicitly passed.
 
 ```bash
 planetcropser eclipse.ser --eclipse

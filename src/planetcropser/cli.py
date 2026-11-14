@@ -235,7 +235,8 @@ def main() -> int:
         default=True,
         help=(
             "name the default output from the source capture time in "
-            "WinJUPOS format (YYYY-MM-DD-HHMM_T; default: enabled)"
+            "WinJUPOS format (YYYY-MM-DD-HHMM_T; default: enabled, but "
+            "disabled by --eclipse unless explicitly set)"
         ),
     )
     parser.add_argument(
@@ -266,6 +267,9 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    winjupos = args.winjupos
+    if args.eclipse and not getattr(args, "winjupos_explicit", False):
+        winjupos = False
     input_path = Path(args.input)
     gif_options = (
         args.gif_duration,
@@ -349,14 +353,14 @@ def main() -> int:
                 input_path,
                 delete=args.delete,
                 source_format=args.source_format,
-                winjupos=args.winjupos,
+                winjupos=winjupos,
                 max_dropped_percent=max_dropped_percent,
                 swap_endianness=args.swap_endianness,
                 **options,
             )
 
         output = args.output or str(
-            output_path_for(input_path, args.source_format, args.winjupos)
+            output_path_for(input_path, args.source_format, winjupos)
         )
         validate_output_extension(input_path, output, args.source_format)
         is_ser_input = input_path.suffix.lower() == ".ser"
