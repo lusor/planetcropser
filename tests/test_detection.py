@@ -716,6 +716,39 @@ def test_eclipse_arc_ignores_a_bright_outer_ring():
     assert arc == 0
 
 
+def test_eclipse_evidence_bounds_expand_by_two_pixels_and_clamp():
+    assert detection._expand_box_bounds((10, 20, 30, 40), 100, 100) == (
+        8,
+        18,
+        32,
+        42,
+    )
+    assert detection._expand_box_bounds((0, 0, 99, 99), 100, 100) == (
+        0,
+        0,
+        99,
+        99,
+    )
+    assert detection._expand_box_bounds((1, 1, 98, 98), 100, 100) == (
+        0,
+        0,
+        99,
+        99,
+    )
+
+
+def test_eclipse_uses_limb_evidence_just_outside_the_detected_box():
+    header = _header(160, 160)
+    frame = _eclipse_frame(30)
+    box = Detection(80.0, 80.0, 57.0, 57.0)
+
+    attempt = detection.detect_eclipse_circle(frame.tobytes(), header, box)
+
+    assert attempt.circle is not None
+    assert abs(attempt.circle.radius - 30) <= 1
+    assert attempt.circle.arc_degrees >= 350
+
+
 def test_eclipse_edge_filter_rejects_a_dark_high_contrast_candidate():
     frame = np.zeros((20, 120), dtype=np.uint8)
     frame[:, 50:60] = 20

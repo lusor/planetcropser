@@ -114,7 +114,9 @@ frame radius cluster; the best two hypotheses are refined with a radius band
 around the cluster. Candidate ranking favors contrast and support with a soft
 prior toward the expected radius, so a bright halo does not automatically win.
 The crop is a square centered on the fitted circle, sized from its diameter plus
-the usual `--margin`. At least 90 degrees of visible arc is required. An angle
+the usual `--margin`. Limb evidence is allowed within a fixed 2 px margin around
+the detected box, clamped to the frame, so small box shifts do not discard a
+visible limb segment. At least 90 degrees of visible arc is required. An angle
 counts as visible only when the outside sample is clearly darker than the inside
 sample, so limb darkening or a lunar edge does not inflate the arc. After the
 first eligible frame, the circle radius must stay within 3% of the previous

@@ -34,6 +34,7 @@ _ECLIPSE_MIN_ARC_DEGREES = 90.0
 _ECLIPSE_ARC_MAX_OUTSIDE_RATIO = 0.7
 _ECLIPSE_EDGE_BRIGHTNESS_PERCENTILE = 95.0
 _ECLIPSE_EDGE_MIN_BRIGHTNESS_RATIO = 0.5
+_ECLIPSE_BOX_MARGIN_PX = 2
 
 
 @dataclass(frozen=True)
@@ -796,6 +797,21 @@ def _circle_attempt_from_circle(
     return _CircleAttempt(circle=circle)
 
 
+def _expand_box_bounds(
+    box: tuple[int, int, int, int],
+    frame_width: int,
+    frame_height: int,
+    margin: int = _ECLIPSE_BOX_MARGIN_PX,
+) -> tuple[int, int, int, int]:
+    left, top, right, bottom = box
+    return (
+        max(0, left - margin),
+        max(0, top - margin),
+        min(frame_width - 1, right + margin),
+        min(frame_height - 1, bottom + margin),
+    )
+
+
 def detect_eclipse_circle(
     frame: bytes,
     header: SerHeader,
@@ -828,6 +844,7 @@ def detect_eclipse_circle(
         return _CircleAttempt(reason="detected box is outside the frame")
 
     box_bounds = (left, top, left + box_width - 1, top + box_height - 1)
+    evidence_bounds = _expand_box_bounds(box_bounds, frame_width, frame_height)
     box_pixels = gray[top : top + box_height, left : left + box_width]
     brightness_reference = float(
         np.percentile(box_pixels, _ECLIPSE_EDGE_BRIGHTNESS_PERCENTILE)
@@ -849,7 +866,7 @@ def detect_eclipse_circle(
     hypotheses: list[_CenterHypothesis] = []
     for center in centers:
         angles, span_degrees = _angular_samples(
-            center, box_bounds, _ECLIPSE_COARSE_ANGLES
+            center, evidence_bounds, _ECLIPSE_COARSE_ANGLES
         )
         if len(angles) < 6 or span_degrees <= 0.0:
             continue
@@ -861,7 +878,7 @@ def detect_eclipse_circle(
         edges = _local_contrast_edges(
             gray,
             center,
-            box_bounds,
+            evidence_bounds,
             wide_min,
             wide_max,
             min_inside=min_inside,
@@ -896,7 +913,7 @@ def detect_eclipse_circle(
             candidate = _circle_candidate_from_edges(
                 gray,
                 hypothesis.center,
-                box_bounds,
+                evidence_bounds,
                 box_center,
                 box_size,
                 radius_min,
@@ -912,7 +929,7 @@ def detect_eclipse_circle(
             candidate = _circle_candidate_from_edges(
                 gray,
                 center,
-                box_bounds,
+                evidence_bounds,
                 box_center,
                 box_size,
                 wide_min,
