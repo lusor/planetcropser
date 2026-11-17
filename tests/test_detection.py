@@ -969,6 +969,43 @@ def test_eclipse_candidate_ranking_penalizes_a_distant_radius():
     assert chosen is near
 
 
+def test_eclipse_radius_prior_uses_previous_radius_not_box_size(monkeypatch):
+    header = _header(160, 160)
+    frame = _eclipse_frame(20)
+    previous = detection.CircleDetection(80, 80, 20, 180)
+    box = Detection(80, 80, 30, 30)
+    true_candidate = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 20, 180),
+        20,
+        20,
+        0.5,
+        0.88,
+    )
+    biased_candidate = detection._CircleCandidate(
+        detection.CircleDetection(80, 80, 17.5, 180),
+        20,
+        20,
+        0.5,
+        0.90,
+    )
+    candidates = iter((true_candidate, biased_candidate))
+
+    monkeypatch.setattr(
+        detection, "_local_contrast_edges", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        detection,
+        "_circle_candidate_from_edges",
+        lambda *args, **kwargs: next(candidates, None),
+    )
+
+    attempt = detection.detect_eclipse_circle(
+        frame.tobytes(), header, box, previous, previous_box=box
+    )
+
+    assert attempt.circle is true_candidate.circle
+
+
 def test_eclipse_center_candidates_follow_the_previous_box_position():
     previous_box = Detection(80, 80, 40, 40)
     previous = detection.CircleDetection(70, 80, 20, 360)

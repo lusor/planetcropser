@@ -851,8 +851,6 @@ def detect_eclipse_circle(
         box, previous, previous_box
     )
     radius_prior = expected_radius
-    if previous is not None:
-        radius_prior = 0.5 * (previous.radius + 0.5 * box_size)
     hypotheses: list[_CenterHypothesis] = []
     for center in centers:
         angles, span_degrees = _angular_samples(
