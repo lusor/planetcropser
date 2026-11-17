@@ -119,8 +119,7 @@ counts as visible only when the outside sample is clearly darker than the inside
 sample, so limb darkening or a lunar edge does not inflate the arc. After the
 first eligible frame, the circle radius must stay within 3% of the previous
 accepted circle, and the visible arc may change by at most
-`--size-change-percent` of the larger of the previous and current arcs (with a
-5-degree floor). A circle outside the radius
+`--size-change-percent` of the previous arc. A circle outside the radius
 window is held as a tentative reacquisition and accepted only if the next frame
 agrees. If no circle is found in the first eligible frame, processing fails and
 writes no output. Later circle failures drop the frame, or with `--keep-all`

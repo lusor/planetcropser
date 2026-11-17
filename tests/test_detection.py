@@ -1022,14 +1022,25 @@ def test_eclipse_center_candidates_follow_the_previous_box_position():
     )
 
 
-def test_eclipse_allows_an_arc_increase_relative_to_the_larger_arc():
+def test_eclipse_allows_an_arc_increase_relative_to_the_previous_arc():
     previous = detection.CircleDetection(80, 80, 20, 182)
-    circle = detection.CircleDetection(80, 80, 20, 213)
+    circle = detection.CircleDetection(80, 80, 20, 209)
 
     attempt = detection._circle_attempt_from_circle(circle, previous, 15.0)
 
     assert attempt.circle is circle
     assert not attempt.arc_change_rejected
+
+
+def test_eclipse_rejects_an_arc_increase_above_the_previous_arc_percent():
+    previous = detection.CircleDetection(80, 80, 20, 182)
+    circle = detection.CircleDetection(80, 80, 20, 213)
+
+    attempt = detection._circle_attempt_from_circle(circle, previous, 15.0)
+
+    assert attempt.circle is None
+    assert attempt.arc_change_rejected
+    assert attempt.fitted is circle
 
 
 def test_eclipse_rejects_a_large_visible_arc_change():
@@ -1103,6 +1114,51 @@ def test_eclipse_reacquires_a_new_radius_after_a_consistent_frame(monkeypatch):
     assert disks[1] is None
     assert disks[2] is not None
     assert disks[2].width == pytest.approx(61.0)
+
+
+def test_eclipse_does_not_reacquire_when_arc_change_exceeds_previous_arc(
+    monkeypatch,
+):
+    header = _header(160, 160)
+    frames = [b"frame-1", b"frame-2", b"frame-3"]
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(80, 80, 40, 40),
+    )
+    attempts = iter(
+        (
+            detection._CircleAttempt(
+                circle=detection.CircleDetection(80, 80, 20, 360)
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30, 100),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+            detection._CircleAttempt(
+                fitted=detection.CircleDetection(80, 80, 30.5, 117),
+                radius_rejected=True,
+                reason="circle radius changed",
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        detection,
+        "detect_eclipse_circle",
+        lambda *args, **kwargs: next(attempts),
+    )
+
+    disks, _ = detect_file_frames(
+        lambda: iter(frames),
+        header,
+        frame_count=len(frames),
+        eclipse=True,
+    )
+
+    assert disks[0] is not None
+    assert disks[1] is None
+    assert disks[2] is None
 
 
 def test_eclipse_does_not_reacquire_an_inconsistent_radius(monkeypatch):

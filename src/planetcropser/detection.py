@@ -31,7 +31,6 @@ _ECLIPSE_CLUSTER_TOLERANCE_PERCENT = 2.0
 _ECLIPSE_CENTER_RING_FRACTIONS = (0.1, 0.2, 0.35, 0.5)
 _ECLIPSE_CENTER_MIN_SEPARATION_FRACTION = 0.1
 _ECLIPSE_MIN_ARC_DEGREES = 90.0
-_ECLIPSE_ARC_CHANGE_FLOOR_DEGREES = 5.0
 _ECLIPSE_ARC_MAX_OUTSIDE_RATIO = 0.7
 _ECLIPSE_EDGE_BRIGHTNESS_PERCENTILE = 95.0
 _ECLIPSE_EDGE_MIN_BRIGHTNESS_RATIO = 0.5
@@ -781,14 +780,10 @@ def _circle_attempt_from_circle(
             ),
         )
     if previous is not None and previous.arc_degrees > 0.0:
-        larger_arc = max(previous.arc_degrees, circle.arc_degrees)
-        allowed = max(
-            larger_arc * size_change_percent / 100.0,
-            _ECLIPSE_ARC_CHANGE_FLOOR_DEGREES,
-        )
+        allowed = previous.arc_degrees * size_change_percent / 100.0
         arc_change = circle.arc_degrees - previous.arc_degrees
         if abs(arc_change) > allowed:
-            percent = arc_change / larger_arc * 100.0
+            percent = arc_change / previous.arc_degrees * 100.0
             return _CircleAttempt(
                 fitted=circle,
                 arc_change_rejected=True,
@@ -1046,11 +1041,8 @@ def _apply_eclipse_circles(
                 ):
                     fitted = attempt.fitted
                     if pending is not None:
-                        allowed_arc_change = max(
-                            max(pending.arc_degrees, fitted.arc_degrees)
-                            * size_change_percent
-                            / 100.0,
-                            _ECLIPSE_ARC_CHANGE_FLOOR_DEGREES,
+                        allowed_arc_change = (
+                            pending.arc_degrees * size_change_percent / 100.0
                         )
                         radius_close = (
                             abs(fitted.radius - pending.radius)
