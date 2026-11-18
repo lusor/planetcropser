@@ -13,6 +13,7 @@ import numpy as np
 from tqdm import tqdm
 
 from .detection import Detection, detect_file_frames
+from .eclipse_stats import EclipseFrameDiagnostic
 from .ser import (
     HEADER_SIZE,
     SerHeader,
@@ -31,6 +32,7 @@ class CropResult:
     height: int
     source_frame_count: int
     output_frame_count: int
+    eclipse_frames: tuple[EclipseFrameDiagnostic, ...] | None = None
 
     @property
     def dropped_frame_count(self) -> int:
@@ -123,6 +125,7 @@ def _detect_frames(
     keep_all: bool,
     eclipse: bool,
     frame_label: str,
+    eclipse_diagnostics: list[EclipseFrameDiagnostic] | None = None,
 ) -> list[Detection | None]:
     disks, _ = detect_file_frames(
         frame_factory,
@@ -135,6 +138,7 @@ def _detect_frames(
         keep_all=keep_all,
         eclipse=eclipse,
         frame_label=frame_label,
+        eclipse_diagnostics=eclipse_diagnostics,
     )
     return disks
 
@@ -248,6 +252,7 @@ def crop_ser_file(
             input_file.seek(HEADER_SIZE)
             yield from iter_frame_bytes(input_file, header)
 
+        eclipse_diagnostics = [] if eclipse else None
         disks = _detect_frames(
             frame_factory,
             header,
@@ -259,6 +264,7 @@ def crop_ser_file(
             keep_all=keep_all,
             eclipse=eclipse,
             frame_label="SER",
+            eclipse_diagnostics=eclipse_diagnostics,
         )
         trailing = input_file.read()
 
@@ -307,6 +313,7 @@ def crop_ser_file(
             crop_height,
             header.frame_count,
             len(retained_indices),
+            tuple(eclipse_diagnostics) if eclipse_diagnostics is not None else None,
         )
     return crop_size
 

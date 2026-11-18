@@ -133,6 +133,34 @@ output naming unless `--winjupos` is explicitly passed.
 ```bash
 planetcropser eclipse.ser --eclipse
 planetcropser eclipse.mp4 --eclipse --keep-all
+planetcropser eclipse.mp4 --eclipse --no-eclipse-stats
+```
+
+After a successful eclipse run in one-shot, watch, or GIF mode, the CLI logs a
+circle-quality report based only on accepted circle fits; `--keep-all` estimated
+fallbacks are excluded. The report shows radius scatter within 30-degree arc
+bins, frame-to-frame radius jitter, phase-aware arc consistency, edge contrast,
+and fit residual/inlier quality. Arc consistency uses a 1-degree tolerance and
+reports each phase's arc range, its correct-direction steps, and its largest
+counter-direction step. Correct-direction steps report median and maximum
+degrees plus the corresponding percentage of the previous arc. Ingress is
+ordered from maximum to minimum and egress from minimum to maximum, following
+the real time progression. Ingress-only and egress-only clips, such as a
+recording that captures only part of an eclipse, are reported without assuming
+an interior arc minimum. Pass `--no-eclipse-stats` to suppress the report;
+`--no-eclipse-stats` requires `--eclipse`.
+
+```text
+Eclipse circle quality:
+  radius by arc: median 0.2%, worst 0.2% (3 bin(s))
+  radius step: MAD 0.52 px, max 1.89 px
+  arc: interior minimum
+    ingress: max 222.0°, min 171.0°; 13 positive steps (max step +6.0°, 2.8% of previous arc)
+      correct: 28 negative steps; median -2.5° (1.3% of previous arc), max -9.0° (4.1% of previous arc)
+    egress: min 171.0°, max 174.0°; 1 negative step (max step -2.0°, 1.1% of previous arc)
+      correct: 1 positive step; median +2.0° (1.2% of previous arc), max +2.0° (1.2% of previous arc)
+  edge contrast: median 0.866, p10 0.844
+  fit: median residual 1.01 px, median inlier ratio 1.000
 ```
 
 For 16-bit SER input, the header byte-order flag is used to read pixel samples

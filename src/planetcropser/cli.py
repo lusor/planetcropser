@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from . import watch
+from .eclipse_stats import report_eclipse_quality
 from .pipeline import (
     DEFAULT_MAX_DROPPED_PERCENT,
     output_path_for,
@@ -187,6 +188,11 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--no-eclipse-stats",
+        action="store_true",
+        help="suppress the eclipse circle-quality report after processing",
+    )
+    parser.add_argument(
         "--gif",
         action="store_true",
         help="write an animated GIF instead of SER or video output",
@@ -281,6 +287,8 @@ def main() -> int:
         parser.error("--gif-* options require --gif")
     if args.eclipse and args.square:
         parser.error("--eclipse cannot be used with --square")
+    if args.no_eclipse_stats and not args.eclipse:
+        parser.error("--no-eclipse-stats requires --eclipse")
     if args.max_dropped_percent is not None and not args.delete:
         parser.error("--max-dropped-percent requires --delete")
     max_dropped_percent = (
@@ -288,6 +296,7 @@ def main() -> int:
         if args.max_dropped_percent is None
         else args.max_dropped_percent
     )
+    eclipse_stats = not args.no_eclipse_stats
     options = {
         "margin": args.margin,
         "min_size": args.min_size,
@@ -342,6 +351,8 @@ def main() -> int:
                 result.height,
                 result.output_frame_count,
             )
+            if eclipse_stats:
+                report_eclipse_quality(result.eclipse_frames)
             return 0
 
         if args.watch:
@@ -355,6 +366,7 @@ def main() -> int:
                 source_format=args.source_format,
                 winjupos=winjupos,
                 max_dropped_percent=max_dropped_percent,
+                eclipse_stats=eclipse_stats,
                 swap_endianness=args.swap_endianness,
                 **options,
             )
@@ -377,7 +389,13 @@ def main() -> int:
             video_processor=crop_video_file,
             **options,
         )
-        report_outcome(outcome, input_path, output, max_dropped_percent)
+        report_outcome(
+            outcome,
+            input_path,
+            output,
+            max_dropped_percent,
+            eclipse_stats=eclipse_stats,
+        )
     except KeyboardInterrupt:
         if args.watch:
             logger.info("Stopped watching.")

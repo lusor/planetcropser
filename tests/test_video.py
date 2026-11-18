@@ -353,10 +353,15 @@ def test_video_eclipse_crop_uses_the_circular_limb(tmp_path):
     if not readable:
         pytest.skip("OpenCV cannot decode AVI in this environment")
 
-    dimensions = crop_video_file(source, output, eclipse=True, margin=0.0)
+    result = crop_video_file(
+        source, output, eclipse=True, margin=0.0, return_stats=True
+    )
 
     output_header = parse_header(output.read_bytes()[:HEADER_SIZE])
     assert output_header.frame_count == 2
-    assert dimensions[0] == dimensions[1]
-    assert (output_header.width, output_header.height) == dimensions
-    assert dimensions[0] >= 40
+    assert result.width == result.height
+    assert (output_header.width, output_header.height) == (result.width, result.height)
+    assert result.width >= 40
+    assert result.eclipse_frames is not None
+    assert result.eclipse_frames[0].status == "accepted"
+    assert result.eclipse_frames[0].contrast is not None

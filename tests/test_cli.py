@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from planetcropser import cli
+from planetcropser.eclipse_stats import EclipseFrameDiagnostic
 from planetcropser.gif import GifResult
 from planetcropser.processing import CropResult
 
@@ -251,6 +252,84 @@ def test_eclipse_option_is_passed_to_ser_processor(monkeypatch, tmp_path):
     assert captured["eclipse"] is True
 
 
+def _eclipse_diagnostics():
+    return (
+        EclipseFrameDiagnostic(0, "accepted", 20.0, 180.0, 0.2, 0.5, 90, 100),
+        EclipseFrameDiagnostic(1, "accepted", 21.0, 181.0, 0.3, 0.7, 91, 100),
+    )
+
+
+def test_eclipse_stats_are_logged_after_processing(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"source")
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        return CropResult(100, 100, 2, 2, _eclipse_diagnostics())
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--eclipse"]
+    )
+
+    assert cli.main() == 0
+    assert "Eclipse circle quality:" in caplog.text
+    assert "radius step" in caplog.text
+    assert caplog.text.index("Wrote") < caplog.text.index("Eclipse circle quality:")
+
+
+def test_no_eclipse_stats_suppresses_the_report(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"source")
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        return CropResult(100, 100, 2, 2, _eclipse_diagnostics())
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(source), "--eclipse", "--no-eclipse-stats"],
+    )
+
+    assert cli.main() == 0
+    assert "Eclipse circle quality:" not in caplog.text
+
+
+def test_no_eclipse_stats_requires_eclipse(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["planetcropser", str(tmp_path / "saturn.ser"), "--no-eclipse-stats"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_gif_eclipse_stats_are_logged_after_processing(
+    monkeypatch, tmp_path, caplog
+):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+
+    def fake_create_gif(input_path, output_path, **kwargs):
+        return GifResult(120, 80, 2, 2, _eclipse_diagnostics())
+
+    monkeypatch.setattr(cli, "create_gif", fake_create_gif)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--gif", "--eclipse"]
+    )
+
+    assert cli.main() == 0
+    assert "Eclipse circle quality:" in caplog.text
+    assert caplog.text.index("Wrote") < caplog.text.index("Eclipse circle quality:")
+
+
 def test_eclipse_option_conflicts_with_square(monkeypatch, tmp_path):
     monkeypatch.setattr(
         sys,
@@ -477,6 +556,30 @@ def test_eclipse_disables_winjupos_for_watch_directory(monkeypatch, tmp_path):
 
     assert cli.main() == 0
     assert captured["winjupos"] is False
+
+
+def test_no_eclipse_stats_is_passed_to_watch_directory(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path),
+            "--watch",
+            "--eclipse",
+            "--no-eclipse-stats",
+        ],
+    )
+
+    assert cli.main() == 0
+    assert captured["eclipse_stats"] is False
 
 
 def test_eclipse_respects_explicit_winjupos_for_watch_directory(

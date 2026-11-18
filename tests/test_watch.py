@@ -9,6 +9,9 @@ import numpy as np
 import pytest
 
 from planetcropser import watch
+from planetcropser.eclipse_stats import EclipseFrameDiagnostic
+from planetcropser.pipeline import ProcessOutcome
+from planetcropser.processing import CropResult
 from planetcropser.ser import HEADER_SIZE
 
 
@@ -181,6 +184,52 @@ def test_process_pending_uses_winjupos_naming_by_default(tmp_path, monkeypatch):
 
     assert processed == 1
     assert captured["output"] == tmp_path / "2026-09-22-2253_9_saturn_cropped.ser"
+
+
+def test_process_pending_reports_eclipse_stats(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+    diagnostics = (
+        EclipseFrameDiagnostic(0, "accepted", 20.0, 180.0, 0.2, 0.5, 90, 100),
+    )
+
+    def fake_process_file(input_path, output_path, **kwargs):
+        return ProcessOutcome(CropResult(40, 40, 1, 1, diagnostics))
+
+    monkeypatch.setattr(watch, "process_file", fake_process_file)
+
+    processed = watch.process_pending_files(tmp_path, winjupos=False)
+
+    assert processed == 1
+    assert "Eclipse circle quality:" in caplog.text
+
+
+def test_process_pending_can_suppress_eclipse_stats(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    source = tmp_path / "saturn.ser"
+    frame = np.zeros((100, 100), dtype=np.uint8)
+    cv2.circle(frame, (50, 50), 20, 230, -1)
+    _write_ser(source, [frame], 100, 100)
+    _age(source)
+    diagnostics = (
+        EclipseFrameDiagnostic(0, "accepted", 20.0, 180.0, 0.2, 0.5, 90, 100),
+    )
+
+    def fake_process_file(input_path, output_path, **kwargs):
+        return ProcessOutcome(CropResult(40, 40, 1, 1, diagnostics))
+
+    monkeypatch.setattr(watch, "process_file", fake_process_file)
+
+    processed = watch.process_pending_files(
+        tmp_path, winjupos=False, eclipse_stats=False
+    )
+
+    assert processed == 1
+    assert "Eclipse circle quality:" not in caplog.text
 
 
 def test_process_pending_logs_incomplete_files(tmp_path, caplog):

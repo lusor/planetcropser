@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
+from .eclipse_stats import EclipseFrameDiagnostic
 from .ser import SerHeader, decode_frame
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,10 @@ class _CircleAttempt:
     radius_rejected: bool = False
     arc_rejected: bool = False
     arc_change_rejected: bool = False
+    contrast: float | None = None
+    residual: float | None = None
+    inliers: int | None = None
+    points: int | None = None
 
 
 @dataclass(frozen=True)
@@ -750,10 +755,21 @@ def _select_circle_candidate(
 
 
 def _circle_attempt_from_circle(
-    circle: CircleDetection,
+    candidate: _CircleCandidate | CircleDetection,
     previous: CircleDetection | None,
     size_change_percent: float,
 ) -> _CircleAttempt:
+    if isinstance(candidate, _CircleCandidate):
+        circle = candidate.circle
+        metrics = {
+            "contrast": candidate.contrast,
+            "residual": candidate.residual,
+            "inliers": candidate.inliers,
+            "points": candidate.points,
+        }
+    else:
+        circle = candidate
+        metrics = {}
     if previous is not None:
         change = _ECLIPSE_RADIUS_CHANGE_PERCENT / 100.0
         if (
@@ -770,6 +786,7 @@ def _circle_attempt_from_circle(
                     f"({percent:+.1f}%, limit "
                     f"±{_ECLIPSE_RADIUS_CHANGE_PERCENT:g}%)"
                 ),
+                **metrics,
             )
     if circle.arc_degrees < _ECLIPSE_MIN_ARC_DEGREES:
         return _CircleAttempt(
@@ -779,6 +796,7 @@ def _circle_attempt_from_circle(
                 f"detected circle has only {circle.arc_degrees:.0f}° of visible "
                 f"arc (minimum {_ECLIPSE_MIN_ARC_DEGREES:g}°)"
             ),
+            **metrics,
         )
     if previous is not None and previous.arc_degrees > 0.0:
         allowed = previous.arc_degrees * size_change_percent / 100.0
@@ -793,8 +811,9 @@ def _circle_attempt_from_circle(
                     f"{previous.arc_degrees:.0f}° to {circle.arc_degrees:.0f}° "
                     f"({percent:+.1f}%, limit ±{size_change_percent:g}%)"
                 ),
+                **metrics,
             )
-    return _CircleAttempt(circle=circle)
+    return _CircleAttempt(circle=circle, **metrics)
 
 
 def _expand_box_bounds(
@@ -946,7 +965,7 @@ def detect_eclipse_circle(
         return _CircleAttempt(reason="no circular limb was found in the detected box")
     if best.inliers < max(6, int(0.2 * best.points)):
         return _CircleAttempt(reason="no circular limb was found in the detected box")
-    return _circle_attempt_from_circle(best.circle, previous, size_change_percent)
+    return _circle_attempt_from_circle(best, previous, size_change_percent)
 
 
 def _fill_eclipse_detections(
@@ -1016,14 +1035,17 @@ def _apply_eclipse_circles(
     keep_all: bool,
     frame_label: str,
     progress_label: str,
+    eclipse_diagnostics: list[EclipseFrameDiagnostic] | None = None,
 ) -> list[Detection | None]:
     box_detections = list(detections)
     results: list[Detection | None] = [None] * len(box_detections)
     attempts: list[_CircleAttempt | None] = [None] * len(box_detections)
     accepted_circles: list[CircleDetection | None] = [None] * len(box_detections)
+    accepted_attempts: list[_CircleAttempt | None] = [None] * len(box_detections)
     previous: CircleDetection | None = None
     previous_box: Detection | None = None
     pending: CircleDetection | None = None
+    pending_attempt: _CircleAttempt | None = None
     label = f"{frame_label} " if frame_label else ""
     action = "Keeping" if keep_all else "Dropping"
 
@@ -1049,6 +1071,7 @@ def _apply_eclipse_circles(
                 )
                 attempts[index] = attempt
                 circle = attempt.circle
+                accepted_attempt: _CircleAttempt | None = None
                 if (
                     circle is None
                     and previous is not None
@@ -1073,23 +1096,30 @@ def _apply_eclipse_circles(
                         )
                         if radius_close and arc_close:
                             circle = fitted
+                            accepted_attempt = pending_attempt
                             pending = None
+                            pending_attempt = None
                         else:
                             pending = fitted
+                            pending_attempt = attempt
                     else:
                         pending = fitted
+                        pending_attempt = attempt
                 elif not (
                     attempt.radius_rejected
                     and attempt.fitted is not None
                     and attempt.fitted.arc_degrees >= _ECLIPSE_MIN_ARC_DEGREES
                 ):
                     pending = None
+                    pending_attempt = None
 
                 if circle is not None:
                     accepted_circles[index] = circle
+                    accepted_attempts[index] = accepted_attempt or attempt
                     previous = circle
                     previous_box = box
                     pending = None
+                    pending_attempt = None
                     continue
                 if previous is None:
                     reason = attempt.reason or "no circular limb was found"
@@ -1125,6 +1155,44 @@ def _apply_eclipse_circles(
             attempts,
             accepted_circles,
         )
+    if eclipse_diagnostics is not None:
+        eclipse_diagnostics.clear()
+        for index, box in enumerate(box_detections):
+            circle = accepted_circles[index]
+            attempt = accepted_attempts[index]
+            if circle is not None:
+                eclipse_diagnostics.append(
+                    EclipseFrameDiagnostic(
+                        index,
+                        "accepted",
+                        circle.radius,
+                        circle.arc_degrees,
+                        attempt.contrast if attempt is not None else None,
+                        attempt.residual if attempt is not None else None,
+                        attempt.inliers if attempt is not None else None,
+                        attempt.points if attempt is not None else None,
+                    )
+                )
+                continue
+            if results[index] is not None:
+                eclipse_diagnostics.append(
+                    EclipseFrameDiagnostic(index, "estimated")
+                )
+                continue
+            failed = attempts[index]
+            fitted = failed.fitted if failed is not None else None
+            eclipse_diagnostics.append(
+                EclipseFrameDiagnostic(
+                    index,
+                    "no-box" if box is None else "rejected",
+                    fitted.radius if fitted is not None else None,
+                    fitted.arc_degrees if fitted is not None else None,
+                    failed.contrast if failed is not None else None,
+                    failed.residual if failed is not None else None,
+                    failed.inliers if failed is not None else None,
+                    failed.points if failed is not None else None,
+                )
+            )
     return results
 
 
@@ -1184,12 +1252,15 @@ def detect_file_frames(
     eclipse: bool = False,
     frame_label: str = "",
     progress_label: str = "Detecting target",
+    eclipse_diagnostics: list[EclipseFrameDiagnostic] | None = None,
 ) -> tuple[list[Detection | None], list[bool]]:
     """Detect bright objects in every frame of a file."""
     if not np.isfinite(blackpoint_percent) or not 0 < blackpoint_percent < 100:
         raise ValueError("Blackpoint percent must be greater than 0 and less than 100")
     if not np.isfinite(size_change_percent) or not 0 <= size_change_percent < 100:
         raise ValueError("Size change percent must be at least 0 and less than 100")
+    if eclipse_diagnostics is not None:
+        eclipse_diagnostics.clear()
 
     detections: list[Detection | None] = []
     attempts: list[_DetectionAttempt | None] = []
@@ -1261,6 +1332,7 @@ def detect_file_frames(
             keep_all=keep_all,
             frame_label=frame_label,
             progress_label=progress_label,
+            eclipse_diagnostics=eclipse_diagnostics,
         )
     elif keep_all:
         detections = _fill_rejected_detections(detections, attempts, clipped_frames)

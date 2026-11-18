@@ -326,5 +326,8 @@ def test_create_gif_with_eclipse_uses_a_square_crop(tmp_path):
 
     assert result.width == result.height
     assert result.width >= 28
+    assert result.eclipse_frames is not None
+    assert result.eclipse_frames[0].status == "accepted"
+    assert result.eclipse_frames[0].contrast is not None
     with Image.open(output) as image:
         assert image.n_frames == 2

@@ -16,6 +16,7 @@ import numpy as np
 from tqdm import tqdm
 
 from .detection import Detection
+from .eclipse_stats import EclipseFrameDiagnostic
 from .processing import (
     CropResult,
     _crop_array,
@@ -221,6 +222,7 @@ def crop_video_file(
         finally:
             frame_capture.release()
 
+    eclipse_diagnostics = [] if eclipse else None
     disks = _detect_frames(
         frame_factory,
         input_header,
@@ -232,6 +234,7 @@ def crop_video_file(
         keep_all=keep_all,
         eclipse=eclipse,
         frame_label="video",
+        eclipse_diagnostics=eclipse_diagnostics,
     )
     frame_count = len(disks)
 
@@ -322,5 +325,6 @@ def crop_video_file(
             crop_height,
             frame_count,
             output_frame_count,
+            tuple(eclipse_diagnostics) if eclipse_diagnostics is not None else None,
         )
     return crop_size

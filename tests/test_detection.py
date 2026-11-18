@@ -1076,6 +1076,47 @@ def test_eclipse_rejects_an_arc_increase_above_the_previous_arc_percent():
     assert attempt.fitted is circle
 
 
+def test_detect_file_frames_collects_eclipse_diagnostics():
+    header = _header(160, 160)
+    frame = _eclipse_frame(20)
+    diagnostics = []
+
+    disks, _ = detect_file_frames(
+        lambda: iter((frame.tobytes(),)),
+        header,
+        frame_count=1,
+        eclipse=True,
+        eclipse_diagnostics=diagnostics,
+    )
+
+    assert len(diagnostics) == 1
+    accepted = diagnostics[0]
+    assert accepted.status == "accepted"
+    assert disks[0] is not None
+    assert accepted.radius == pytest.approx(disks[0].width / 2.0)
+    assert accepted.arc_degrees == pytest.approx(360.0)
+    assert accepted.contrast is not None
+    assert accepted.residual is not None
+    assert accepted.inliers is not None
+    assert accepted.points is not None
+
+
+def test_detect_file_frames_leaves_diagnostics_empty_without_eclipse():
+    header = _header(160, 160)
+    frame = _eclipse_frame(20)
+    diagnostics = []
+
+    detect_file_frames(
+        lambda: iter((frame.tobytes(),)),
+        header,
+        frame_count=1,
+        eclipse=False,
+        eclipse_diagnostics=diagnostics,
+    )
+
+    assert diagnostics == []
+
+
 def test_eclipse_rejects_a_large_visible_arc_change():
     header = _header(160, 160)
     complete = _eclipse_frame(20)

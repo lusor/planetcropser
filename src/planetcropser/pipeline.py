@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .eclipse_stats import report_eclipse_quality
 from .processing import CropResult, DeletionOutcome, crop_ser_file, delete_source
 from .ser import HEADER_SIZE, header_utc_timestamp, parse_header
 from .video import crop_video_file
@@ -177,6 +178,8 @@ def report_outcome(
     source: str | Path,
     destination: str | Path,
     max_dropped_percent: float,
+    *,
+    eclipse_stats: bool = True,
 ) -> None:
     """Emit the shared processing and deletion report through logging."""
     logger.info(
@@ -185,6 +188,8 @@ def report_outcome(
         outcome.result.width,
         outcome.result.height,
     )
+    if eclipse_stats:
+        report_eclipse_quality(outcome.result.eclipse_frames)
     report = deletion_report(outcome, source, max_dropped_percent)
     if report is not None:
         level, message = report

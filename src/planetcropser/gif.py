@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from .detection import BAYER_CODES, BAYER_IDS, Detection
+from .eclipse_stats import EclipseFrameDiagnostic
 from .processing import (
     _crop_array,
     _crop_size,
@@ -43,6 +44,7 @@ class GifResult:
     height: int
     source_frame_count: int
     output_frame_count: int
+    eclipse_frames: tuple[EclipseFrameDiagnostic, ...] | None = None
 
 
 def _validate_gif_options(
@@ -410,6 +412,7 @@ def _gif_ser_file(
             source.seek(HEADER_SIZE)
             yield from iter_frame_bytes(source, header)
 
+        eclipse_diagnostics = [] if eclipse else None
         disks = _detect_frames(
             frame_factory,
             header,
@@ -421,6 +424,7 @@ def _gif_ser_file(
             keep_all=keep_all,
             eclipse=eclipse,
             frame_label="SER",
+            eclipse_diagnostics=eclipse_diagnostics,
         )
 
     retained, valid = _retained_and_valid_indices(disks)
@@ -446,7 +450,13 @@ def _gif_ser_file(
         stretch_percent,
         fps,
     )
-    return GifResult(crop_size[0], crop_size[1], header.frame_count, len(selected))
+    return GifResult(
+        crop_size[0],
+        crop_size[1],
+        header.frame_count,
+        len(selected),
+        tuple(eclipse_diagnostics) if eclipse_diagnostics is not None else None,
+    )
 
 
 def _gif_video_file(
@@ -502,6 +512,7 @@ def _gif_video_file(
         finally:
             frame_capture.release()
 
+    eclipse_diagnostics = [] if eclipse else None
     disks = _detect_frames(
         frame_factory,
         header,
@@ -513,6 +524,7 @@ def _gif_video_file(
         keep_all=keep_all,
         eclipse=eclipse,
         frame_label="video",
+        eclipse_diagnostics=eclipse_diagnostics,
     )
     frame_count = len(disks)
     retained, valid = _retained_and_valid_indices(disks)
@@ -539,7 +551,13 @@ def _gif_video_file(
         stretch_percent,
         fps,
     )
-    return GifResult(crop_size[0], crop_size[1], frame_count, len(selected))
+    return GifResult(
+        crop_size[0],
+        crop_size[1],
+        frame_count,
+        len(selected),
+        tuple(eclipse_diagnostics) if eclipse_diagnostics is not None else None,
+    )
 
 
 def create_gif(

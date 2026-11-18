@@ -259,6 +259,7 @@ def _process_file(
     source_format: bool,
     delete: bool,
     max_dropped_percent: float,
+    eclipse_stats: bool,
     crop_options: dict,
 ) -> CropResult:
     outcome = process_file(
@@ -269,7 +270,13 @@ def _process_file(
         max_dropped_percent=max_dropped_percent,
         **crop_options,
     )
-    report_outcome(outcome, source, destination, max_dropped_percent)
+    report_outcome(
+        outcome,
+        source,
+        destination,
+        max_dropped_percent,
+        eclipse_stats=eclipse_stats,
+    )
     return outcome.result
 
 
@@ -280,6 +287,7 @@ def process_pending_files(
     source_format: bool = False,
     winjupos: bool = True,
     max_dropped_percent: float = DEFAULT_MAX_DROPPED_PERCENT,
+    eclipse_stats: bool = True,
     stable_seconds: float = STABLE_SECONDS,
     seen: set[str] | None = None,
     existing: set[str] | None = None,
@@ -336,6 +344,7 @@ def process_pending_files(
                 source_format=source_format,
                 delete=delete,
                 max_dropped_percent=max_dropped_percent,
+                eclipse_stats=eclipse_stats,
                 crop_options=crop_options,
             )
         except Exception as exc:
@@ -362,6 +371,7 @@ def watch_directory(
     source_format: bool = False,
     winjupos: bool = True,
     max_dropped_percent: float = DEFAULT_MAX_DROPPED_PERCENT,
+    eclipse_stats: bool = True,
     stable_seconds: float = STABLE_SECONDS,
     sleep_seconds: float = SLEEP_SECONDS,
     max_iterations: int | None = None,
@@ -393,6 +403,7 @@ def watch_directory(
             source_format=source_format,
             winjupos=winjupos,
             max_dropped_percent=max_dropped_percent,
+            eclipse_stats=eclipse_stats,
             stable_seconds=stable_seconds,
             seen=seen,
             existing=existing,

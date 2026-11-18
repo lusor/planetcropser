@@ -278,3 +278,36 @@ def test_ser_rejects_invalid_margin(tmp_path, margin):
         crop_ser_file(
             tmp_path / "missing.ser", tmp_path / "output.ser", margin=margin
         )
+
+
+def test_crop_ser_attaches_eclipse_diagnostics(tmp_path):
+    source = tmp_path / "eclipse.ser"
+    output = tmp_path / "output.ser"
+    frames = []
+    for index in range(2):
+        frame = np.zeros((64, 64), dtype=np.uint8)
+        cv2.circle(frame, (32, 32), 14, 230, -1)
+        cv2.circle(frame, (32, 18 + index), 20, 0, -1)
+        frames.append(frame)
+    _write_ser(source, frames, 64, 64)
+
+    result = crop_ser_file(
+        source, output, eclipse=True, margin=0.0, return_stats=True
+    )
+
+    assert result.eclipse_frames is not None
+    assert result.eclipse_frames[0].status == "accepted"
+    assert result.eclipse_frames[0].contrast is not None
+    assert result.eclipse_frames[0].residual is not None
+
+
+def test_crop_ser_has_no_eclipse_diagnostics_without_eclipse(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((64, 64), dtype=np.uint8)
+    cv2.circle(frame, (32, 32), 14, 230, -1)
+    _write_ser(source, [frame], 64, 64)
+
+    result = crop_ser_file(source, output, margin=0.0, return_stats=True)
+
+    assert result.eclipse_frames is None
