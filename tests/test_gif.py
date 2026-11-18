@@ -322,7 +322,15 @@ def test_create_gif_with_eclipse_uses_a_square_crop(tmp_path):
         frames.append(frame)
     _write_ser(source, frames, 64, 64)
 
-    result = create_gif(source, output, duration=1.0, fps=10.0, eclipse=True, margin=0)
+    result = create_gif(
+        source,
+        output,
+        duration=1.0,
+        fps=10.0,
+        size_change_percent=30.0,
+        eclipse=True,
+        margin=0,
+    )
 
     assert result.width == result.height
     assert result.width >= 28

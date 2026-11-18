@@ -28,11 +28,12 @@ _ECLIPSE_COARSE_ANGLES = 24
 _ECLIPSE_COARSE_RADIUS_STEP = 2.0
 _ECLIPSE_SEARCH_BAND_PERCENT = 10.0
 _ECLIPSE_SEARCH_BAND_MIN_PX = 4.0
+_ECLIPSE_RECENTER_OFFSET_PERCENT = 3.0
+_ECLIPSE_RECENTER_OFFSET_MIN_PX = 2.0
 _ECLIPSE_CLUSTER_TOLERANCE_PERCENT = 2.0
 _ECLIPSE_CENTER_RING_FRACTIONS = (0.1, 0.2, 0.35, 0.5)
 _ECLIPSE_CENTER_MIN_SEPARATION_FRACTION = 0.1
 _ECLIPSE_MIN_ARC_DEGREES = 90.0
-_ECLIPSE_ARC_MAX_OUTSIDE_RATIO = 0.7
 _ECLIPSE_EDGE_BRIGHTNESS_PERCENTILE = 95.0
 _ECLIPSE_EDGE_MIN_BRIGHTNESS_RATIO = 0.5
 _ECLIPSE_BOX_MARGIN_PX = 2
@@ -93,6 +94,7 @@ class _CircleCandidate:
     points: int
     residual: float
     contrast: float
+    sampling_center: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,14 @@ class _CenterHypothesis:
     spread: float
     coverage: float
     score: float
+
+
+@dataclass(frozen=True)
+class _EdgeSamples:
+    points: np.ndarray
+    scores: np.ndarray
+    contrasts: np.ndarray
+    columns: np.ndarray
 
 
 def _gray(frame: bytes, header: SerHeader) -> np.ndarray:
@@ -270,14 +280,6 @@ def _gray8(frame: bytes, header: SerHeader) -> np.ndarray:
     return gray.astype(np.uint8, copy=False)
 
 
-def _sample_value(image: np.ndarray, x: float, y: float) -> int:
-    column = int(round(x))
-    row = int(round(y))
-    if 0 <= row < image.shape[0] and 0 <= column < image.shape[1]:
-        return int(image[row, column])
-    return 0
-
-
 def _fit_circle(
     points: np.ndarray,
     weights: np.ndarray | None = None,
@@ -301,6 +303,10 @@ def _fit_circle(
     return float(center_x), float(center_y), float(math.sqrt(radius_squared))
 
 
+def _circle_inlier_tolerance(radius_max: float) -> float:
+    return max(1.5, min(6.0, 0.02 * radius_max))
+
+
 def _ransac_circle(
     points: np.ndarray,
     scores: np.ndarray,
@@ -312,7 +318,7 @@ def _ransac_circle(
     count = len(points)
     if count < 3:
         return None
-    tolerance = max(1.5, min(6.0, 0.02 * radius_max))
+    tolerance = _circle_inlier_tolerance(radius_max)
     max_center_distance = box_size * 1.5
     best: tuple[float, float, float, np.ndarray] | None = None
     best_inliers = -1
@@ -378,11 +384,11 @@ def _local_contrast_edges(
     radius_min: float,
     radius_max: float,
     *,
+    min_inside: float,
     min_contrast: float = 0.03,
-    min_inside: float = 0.0,
     angles: np.ndarray | None = None,
     radius_step: float = 1.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+) -> _EdgeSamples | None:
     left, top, right, bottom = box
     if radius_max <= radius_min:
         return None
@@ -453,50 +459,27 @@ def _local_contrast_edges(
             center_y + best_radii[keep] * sine[0, keep],
         )
     )
-    return points, best_scores[keep], best_contrasts[keep]
+    return _EdgeSamples(
+        points,
+        best_scores[keep],
+        best_contrasts[keep],
+        columns[keep],
+    )
 
 
-def _circle_arc_degrees(
-    image: np.ndarray,
-    circle: CircleDetection,
-    box: tuple[int, int, int, int],
+def _edge_arc_degrees(
+    samples: _EdgeSamples,
+    inliers: np.ndarray,
     *,
-    min_contrast: float = 0.03,
+    max_gap_degrees: int = 1,
 ) -> float:
-    left, top, right, bottom = box
-    offset = max(1.0, min(4.0, circle.radius * 0.02))
-    inner_radius = max(0.0, circle.radius - offset)
-    outer_radius = circle.radius + offset
-    visible = 0
-    for degree in range(360):
-        angle = math.radians(degree)
-        cosine = math.cos(angle)
-        sine = math.sin(angle)
-        limb_x = circle.x + circle.radius * cosine
-        limb_y = circle.y + circle.radius * sine
-        limb_column = int(round(limb_x))
-        limb_row = int(round(limb_y))
-        if not (left <= limb_column <= right and top <= limb_row <= bottom):
-            continue
-        inside = _sample_value(
-            image,
-            circle.x + inner_radius * cosine,
-            circle.y + inner_radius * sine,
-        )
-        outside = _sample_value(
-            image,
-            circle.x + outer_radius * cosine,
-            circle.y + outer_radius * sine,
-        )
-        drop = inside - outside
-        contrast = drop / (inside + outside + 1.0)
-        if (
-            drop > 0
-            and contrast >= min_contrast
-            and outside <= inside * _ECLIPSE_ARC_MAX_OUTSIDE_RATIO
-        ):
-            visible += 1
-    return float(visible)
+    columns = np.unique(samples.columns[inliers])
+    if not columns.size:
+        return 0.0
+    extended = np.r_[columns, columns[0] + 360]
+    gaps = np.diff(extended) - 1
+    bridged = gaps[(gaps > 0) & (gaps <= max_gap_degrees)].sum()
+    return float(columns.size + bridged)
 
 
 def _box_angular_interval(
@@ -668,11 +651,11 @@ def _circle_candidate_from_edges(
     radius_min: float,
     radius_max: float,
     *,
-    min_inside: float = 0.0,
+    min_inside: float,
     angles: np.ndarray | None = None,
     radius_step: float = 1.0,
 ) -> _CircleCandidate | None:
-    edges = _local_contrast_edges(
+    samples = _local_contrast_edges(
         gray,
         center,
         box_bounds,
@@ -682,12 +665,11 @@ def _circle_candidate_from_edges(
         angles=angles,
         radius_step=radius_step,
     )
-    if edges is None:
+    if samples is None:
         return None
-    points, scores, contrasts = edges
     fitted = _ransac_circle(
-        points,
-        scores,
+        samples.points,
+        samples.scores,
         radius_min,
         radius_max,
         box_center,
@@ -696,18 +678,114 @@ def _circle_candidate_from_edges(
     if fitted is None:
         return None
     circle, inliers, residual = fitted
-    arc = _circle_arc_degrees(gray, circle, box_bounds)
+    arc = _edge_arc_degrees(samples, inliers)
     circle = CircleDetection(circle.x, circle.y, circle.radius, arc)
     inlier_count = int(inliers.sum())
     candidate_contrast = (
-        float(np.median(contrasts[inliers])) if inlier_count else 0.0
+        float(np.median(samples.contrasts[inliers])) if inlier_count else 0.0
     )
     return _CircleCandidate(
         circle,
         inlier_count,
-        len(points),
+        len(samples.points),
         residual,
         candidate_contrast,
+        center,
+    )
+
+
+def _circle_radius_band(radius: float) -> tuple[float, float]:
+    band = max(
+        _ECLIPSE_SEARCH_BAND_MIN_PX,
+        _ECLIPSE_SEARCH_BAND_PERCENT / 100.0 * radius,
+    )
+    return max(2.0, radius - band), radius + band
+
+
+def _candidate_with_recentered_arc(
+    gray: np.ndarray,
+    candidate: _CircleCandidate,
+    box_bounds: tuple[int, int, int, int],
+    *,
+    min_inside: float,
+) -> _CircleCandidate:
+    circle = candidate.circle
+    radius_min, radius_max = _circle_radius_band(circle.radius)
+    samples = _local_contrast_edges(
+        gray,
+        (circle.x, circle.y),
+        box_bounds,
+        radius_min,
+        radius_max,
+        min_inside=min_inside,
+    )
+    if samples is None:
+        return candidate
+    residual = np.abs(
+        np.hypot(
+            samples.points[:, 0] - circle.x,
+            samples.points[:, 1] - circle.y,
+        )
+        - circle.radius
+    )
+    inliers = residual <= _circle_inlier_tolerance(radius_max)
+    inlier_count = int(inliers.sum())
+    if inlier_count < 3:
+        return candidate
+    return _CircleCandidate(
+        replace(
+            circle,
+            arc_degrees=_edge_arc_degrees(samples, inliers),
+        ),
+        inlier_count,
+        len(samples.points),
+        float(np.median(residual[inliers])),
+        float(np.median(samples.contrasts[inliers])),
+        candidate.sampling_center,
+    )
+
+
+def _refine_selected_candidate(
+    gray: np.ndarray,
+    candidate: _CircleCandidate,
+    box_bounds: tuple[int, int, int, int],
+    box_center: tuple[float, float],
+    box_size: float,
+    *,
+    min_inside: float,
+) -> _CircleCandidate:
+    sampling_center = candidate.sampling_center
+    if sampling_center is None:
+        return candidate
+    circle = candidate.circle
+    offset = math.hypot(
+        circle.x - sampling_center[0],
+        circle.y - sampling_center[1],
+    )
+    offset_limit = max(
+        _ECLIPSE_RECENTER_OFFSET_MIN_PX,
+        _ECLIPSE_RECENTER_OFFSET_PERCENT / 100.0 * circle.radius,
+    )
+    chosen = candidate
+    if offset > offset_limit:
+        radius_min, radius_max = _circle_radius_band(circle.radius)
+        second = _circle_candidate_from_edges(
+            gray,
+            (circle.x, circle.y),
+            box_bounds,
+            box_center,
+            box_size,
+            radius_min,
+            radius_max,
+            min_inside=min_inside,
+        )
+        if second is not None:
+            chosen = second
+    return _candidate_with_recentered_arc(
+        gray,
+        chosen,
+        box_bounds,
+        min_inside=min_inside,
     )
 
 
@@ -906,10 +984,9 @@ def detect_eclipse_circle(
         )
         if edges is None:
             continue
-        points, _, contrasts = edges
         hypothesis = _radius_cluster(
-            points,
-            contrasts,
+            edges.points,
+            edges.contrasts,
             center,
             minimum_coverage,
             radius_prior,
@@ -963,6 +1040,14 @@ def detect_eclipse_circle(
     )
     if best is None:
         return _CircleAttempt(reason="no circular limb was found in the detected box")
+    best = _refine_selected_candidate(
+        gray,
+        best,
+        evidence_bounds,
+        box_center,
+        box_size,
+        min_inside=min_inside,
+    )
     if best.inliers < max(6, int(0.2 * best.points)):
         return _CircleAttempt(reason="no circular limb was found in the detected box")
     return _circle_attempt_from_circle(best, previous, size_change_percent)

@@ -113,12 +113,18 @@ scan and a current-
 frame radius cluster; the best two hypotheses are refined with a radius band
 around the cluster. Candidate ranking favors contrast and support with a soft
 prior toward the expected radius, so a bright halo does not automatically win.
-The crop is a square centered on the fitted circle, sized from its diameter plus
+The selected candidate is then refined: if its fitted center is more than
+`max(2 px, 3% of the radius)` from the center used for edge sampling, edge
+detection and RANSAC are repeated at the fitted center. A final edge scan is
+always made at the selected or second-round fitted center to recompute the arc
+without changing the circle geometry. The crop is a square centered on the
+fitted circle, sized from its diameter plus
 the usual `--margin`. Limb evidence is allowed within a fixed 2 px margin around
 the detected box, clamped to the frame, so small box shifts do not discard a
-visible limb segment. At least 90 degrees of visible arc is required. An angle
-counts as visible only when the outside sample is clearly darker than the inside
-sample, so limb darkening or a lunar edge does not inflate the arc. After the
+visible limb segment. At least 90 degrees of visible arc is required. Arc is
+counted from the final edge-candidate angle columns that are inliers to the
+fitted circle; every isolated one-degree gap is bridged, while larger gaps are
+excluded. No outer-sample visibility test is used. After the
 first eligible frame, the circle radius must stay within 3% of the previous
 accepted circle, and the visible arc may change by at most
 `--size-change-percent` of the previous arc. A circle outside the radius
@@ -152,15 +158,15 @@ an interior arc minimum. Pass `--no-eclipse-stats` to suppress the report;
 
 ```text
 Eclipse circle quality:
-  radius by arc: median 0.2%, worst 0.2% (3 bin(s))
-  radius step: MAD 0.52 px, max 1.89 px
+  radius by arc: median 0.2%, worst 0.3% (2 bin(s))
+  radius step: MAD 0.53 px, max 1.81 px
   arc: interior minimum
-    ingress: max 222.0°, min 171.0°; 13 positive steps (max step +6.0°, 2.8% of previous arc)
-      correct: 28 negative steps; median -2.5° (1.3% of previous arc), max -9.0° (4.1% of previous arc)
-    egress: min 171.0°, max 174.0°; 1 negative step (max step -2.0°, 1.1% of previous arc)
-      correct: 1 positive step; median +2.0° (1.2% of previous arc), max +2.0° (1.2% of previous arc)
-  edge contrast: median 0.866, p10 0.844
-  fit: median residual 1.01 px, median inlier ratio 1.000
+    ingress: max 209.0°, min 168.0°; 0 positive steps
+      correct: 5 negative steps; median -2.0° (1.1% of previous arc), max -2.0° (1.0% of previous arc)
+    egress: min 168.0°, max 172.0°; 0 negative steps
+      correct: 2 positive steps; median +2.0° (1.2% of previous arc), max +2.0° (1.2% of previous arc)
+  edge contrast: median 0.865, p10 0.842
+  fit: median residual 1.02 px, median inlier ratio 1.000
 ```
 
 For 16-bit SER input, the header byte-order flag is used to read pixel samples

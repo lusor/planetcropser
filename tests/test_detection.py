@@ -702,18 +702,327 @@ def test_eclipse_detects_an_occluded_circle_inside_a_bright_halo():
     assert 90 <= attempt.circle.arc_degrees < 350
 
 
-def test_eclipse_arc_ignores_a_bright_outer_ring():
-    frame = np.zeros((160, 160), dtype=np.uint8)
-    cv2.circle(frame, (80, 80), 24, 160, -1)
-    cv2.circle(frame, (80, 80), 20, 220, -1)
-
-    arc = detection._circle_arc_degrees(
-        frame,
-        detection.CircleDetection(80, 80, 20, 0),
-        (0, 0, 159, 159),
+def _circle_edge_samples(center, radius, columns):
+    angles = np.deg2rad(columns)
+    points = np.column_stack(
+        (
+            center[0] + radius * np.cos(angles),
+            center[1] + radius * np.sin(angles),
+        )
+    )
+    return detection._EdgeSamples(
+        points,
+        np.ones(len(columns)),
+        np.ones(len(columns)),
+        np.asarray(columns),
     )
 
-    assert arc == 0
+
+def test_eclipse_recenters_small_offset_without_second_ransac(monkeypatch):
+    candidate = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 20, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 101),
+    )
+    samples = _circle_edge_samples((100, 100), 20, np.arange(12))
+
+    monkeypatch.setattr(
+        detection, "_local_contrast_edges", lambda *args, **kwargs: samples
+    )
+    monkeypatch.setattr(
+        detection,
+        "_circle_candidate_from_edges",
+        lambda *args, **kwargs: pytest.fail("second RANSAC should not run"),
+    )
+
+    refined = detection._refine_selected_candidate(
+        np.zeros((200, 200), dtype=np.uint8),
+        candidate,
+        (0, 0, 199, 199),
+        (100, 100),
+        50.0,
+        min_inside=0.0,
+    )
+
+    assert refined.circle.x == 100
+    assert refined.circle.y == 100
+    assert refined.circle.radius == 20
+    assert refined.circle.arc_degrees == 12
+    assert refined.inliers == 12
+    assert refined.points == 12
+    assert refined.residual == pytest.approx(0.0)
+    assert refined.contrast == pytest.approx(1.0)
+
+
+def test_eclipse_large_offset_runs_second_ransac_before_recentered_arc(
+    monkeypatch,
+):
+    candidate = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 20, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 130),
+    )
+    second = detection._CircleCandidate(
+        detection.CircleDetection(102, 100, 20, 9),
+        9,
+        9,
+        0.4,
+        0.9,
+        (100, 100),
+    )
+    calls = []
+
+    def second_round(*args, **kwargs):
+        calls.append(("second", args[1]))
+        return second
+
+    def recentered_edges(gray, center, *args, **kwargs):
+        calls.append(("edges", center))
+        return _circle_edge_samples(center, 20, np.arange(8))
+
+    monkeypatch.setattr(
+        detection, "_circle_candidate_from_edges", second_round
+    )
+    monkeypatch.setattr(
+        detection, "_local_contrast_edges", recentered_edges
+    )
+
+    refined = detection._refine_selected_candidate(
+        np.zeros((200, 200), dtype=np.uint8),
+        candidate,
+        (0, 0, 199, 199),
+        (100, 100),
+        50.0,
+        min_inside=0.0,
+    )
+
+    assert calls == [("second", (100, 100)), ("edges", (102, 100))]
+    assert refined.circle.x == 102
+    assert refined.circle.y == 100
+    assert refined.circle.radius == 20
+    assert refined.circle.arc_degrees == 8
+    assert refined.inliers == 8
+    assert refined.points == 8
+
+
+def test_eclipse_large_offset_uses_old_center_when_second_ransac_fails(
+    monkeypatch,
+):
+    candidate = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 20, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 130),
+    )
+    calls = []
+
+    def failed_second_round(*args, **kwargs):
+        calls.append(("second", args[1]))
+        return None
+
+    def recentered_edges(gray, center, *args, **kwargs):
+        calls.append(("edges", center))
+        return _circle_edge_samples(center, 20, np.arange(10))
+
+    monkeypatch.setattr(
+        detection, "_circle_candidate_from_edges", failed_second_round
+    )
+    monkeypatch.setattr(
+        detection, "_local_contrast_edges", recentered_edges
+    )
+
+    refined = detection._refine_selected_candidate(
+        np.zeros((200, 200), dtype=np.uint8),
+        candidate,
+        (0, 0, 199, 199),
+        (100, 100),
+        50.0,
+        min_inside=0.0,
+    )
+
+    assert calls == [("second", (100, 100)), ("edges", (100, 100))]
+    assert refined.circle.x == 100
+    assert refined.circle.arc_degrees == 10
+
+
+def test_eclipse_recenter_uses_three_percent_radius_threshold(monkeypatch):
+    small = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 100, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 102.9),
+    )
+    large = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 100, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 103.1),
+    )
+    second = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 100, 7),
+        7,
+        7,
+        0.4,
+        0.9,
+        (100, 100),
+    )
+    calls = []
+
+    def second_round(*args, **kwargs):
+        calls.append(args[1])
+        return second
+
+    monkeypatch.setattr(
+        detection, "_circle_candidate_from_edges", second_round
+    )
+    monkeypatch.setattr(
+        detection,
+        "_local_contrast_edges",
+        lambda gray, center, *args, **kwargs: _circle_edge_samples(
+            center, 100, np.arange(6)
+        ),
+    )
+
+    small_refined = detection._refine_selected_candidate(
+        np.zeros((300, 300), dtype=np.uint8),
+        small,
+        (0, 0, 299, 299),
+        (100, 100),
+        200.0,
+        min_inside=0.0,
+    )
+    large_refined = detection._refine_selected_candidate(
+        np.zeros((300, 300), dtype=np.uint8),
+        large,
+        (0, 0, 299, 299),
+        (100, 100),
+        200.0,
+        min_inside=0.0,
+    )
+
+    assert calls == [(100, 100)]
+    assert small_refined.circle.arc_degrees == 6
+    assert large_refined.circle.arc_degrees == 6
+
+
+def test_eclipse_recenter_failure_keeps_selected_candidate(monkeypatch):
+    candidate = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 20, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+        (100, 101),
+    )
+
+    monkeypatch.setattr(
+        detection, "_local_contrast_edges", lambda *args, **kwargs: None
+    )
+
+    refined = detection._refine_selected_candidate(
+        np.zeros((200, 200), dtype=np.uint8),
+        candidate,
+        (0, 0, 199, 199),
+        (100, 100),
+        50.0,
+        min_inside=0.0,
+    )
+
+    assert refined is candidate
+
+
+def test_eclipse_recenter_skips_candidates_without_a_sampling_center(
+    monkeypatch,
+):
+    candidate = detection._CircleCandidate(
+        detection.CircleDetection(100, 100, 20, 5),
+        5,
+        5,
+        0.5,
+        0.8,
+    )
+
+    monkeypatch.setattr(
+        detection,
+        "_circle_candidate_from_edges",
+        lambda *args, **kwargs: pytest.fail("second RANSAC should not run"),
+    )
+    monkeypatch.setattr(
+        detection,
+        "_local_contrast_edges",
+        lambda *args, **kwargs: pytest.fail("edge detection should not run"),
+    )
+
+    refined = detection._refine_selected_candidate(
+        np.zeros((200, 200), dtype=np.uint8),
+        candidate,
+        (0, 0, 199, 199),
+        (100, 100),
+        50.0,
+        min_inside=0.0,
+    )
+
+    assert refined is candidate
+
+
+def test_eclipse_arc_bridges_every_one_degree_gap():
+    samples = detection._EdgeSamples(
+        points=np.zeros((4, 2)),
+        scores=np.ones(4),
+        contrasts=np.ones(4),
+        columns=np.array([10, 12, 14, 17]),
+    )
+
+    assert detection._edge_arc_degrees(samples, np.ones(4, dtype=bool)) == 6.0
+
+
+def test_eclipse_arc_does_not_bridge_larger_gaps_or_duplicate_columns():
+    samples = detection._EdgeSamples(
+        points=np.zeros((4, 2)),
+        scores=np.ones(4),
+        contrasts=np.ones(4),
+        columns=np.array([10, 13, 13, 20]),
+    )
+
+    assert detection._edge_arc_degrees(samples, np.ones(4, dtype=bool)) == 3.0
+
+
+def test_eclipse_arc_ignores_non_inliers_and_bridges_wrap_around():
+    samples = detection._EdgeSamples(
+        points=np.zeros((5, 2)),
+        scores=np.ones(5),
+        contrasts=np.ones(5),
+        columns=np.array([358, 0, 2, 100, 200]),
+    )
+    inliers = np.array([True, True, True, False, False])
+
+    assert detection._edge_arc_degrees(samples, inliers) == 5.0
+    assert detection._edge_arc_degrees(samples, np.zeros(5, dtype=bool)) == 0.0
+
+
+def test_eclipse_arc_counts_a_complete_circle():
+    samples = detection._EdgeSamples(
+        points=np.zeros((360, 2)),
+        scores=np.ones(360),
+        contrasts=np.ones(360),
+        columns=np.arange(360),
+    )
+
+    assert detection._edge_arc_degrees(
+        samples, np.ones(360, dtype=bool)
+    ) == 360.0
 
 
 def test_eclipse_evidence_bounds_expand_by_two_pixels_and_clamp():
@@ -761,6 +1070,7 @@ def test_eclipse_edge_filter_rejects_a_dark_high_contrast_candidate():
         (0, 0, 119, 19),
         2.0,
         110.0,
+        min_inside=0.0,
         angles=np.array([0.0]),
     )
     filtered = detection._local_contrast_edges(
@@ -775,11 +1085,9 @@ def test_eclipse_edge_filter_rejects_a_dark_high_contrast_candidate():
 
     assert unfiltered is not None
     assert filtered is not None
-    unfiltered_points, unfiltered_scores, _ = unfiltered
-    filtered_points, filtered_scores, _ = filtered
-    assert abs(unfiltered_points[0, 0] - 60.0) <= 1.0
-    assert abs(filtered_points[0, 0] - 90.0) <= 1.0
-    assert unfiltered_scores[0] > filtered_scores[0]
+    assert abs(unfiltered.points[0, 0] - 60.0) <= 1.0
+    assert abs(filtered.points[0, 0] - 90.0) <= 1.0
+    assert unfiltered.scores[0] > filtered.scores[0]
 
 
 def test_eclipse_edge_filter_does_not_fall_back_to_dark_candidates():
