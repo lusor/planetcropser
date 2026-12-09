@@ -15,6 +15,13 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
+from .adjust import (
+    RawAdjustment,
+    apply_raw_adjustment,
+    compute_raw_adjustment,
+    normalize_white_balance,
+    resolve_adjustment,
+)
 from .detection import Detection
 from .eclipse_stats import EclipseFrameDiagnostic
 from .processing import (
@@ -122,6 +129,35 @@ def _open_video_writer(
     raise ValueError(f"Could not encode {destination.suffix or 'video'} output with OpenCV")
 
 
+def _iter_cropped_frames(
+    capture: cv2.VideoCapture,
+    disks: list[Detection | None],
+    crop_size: tuple[int, int],
+    frame_count: int,
+    input_header: SerHeader,
+) -> Iterator[tuple[int, np.ndarray | None]]:
+    source_index = 0
+    while True:
+        ok, frame = capture.read()
+        if not ok:
+            break
+        if source_index >= frame_count:
+            raise ValueError("Video frame count changed between processing passes")
+        width, height, color_id = _frame_layout(frame)
+        if (width, height, color_id) != (
+            input_header.width,
+            input_header.height,
+            input_header.color_id,
+        ):
+            raise ValueError("Video frame dimensions or color format changed during decoding")
+        disk = disks[source_index]
+        cropped = None if disk is None else _crop_array(frame, disk, crop_size)
+        yield source_index, cropped
+        source_index += 1
+    if source_index != frame_count:
+        raise ValueError("Video frame count changed between processing passes")
+
+
 def _write_cropped_frames(
     capture: cv2.VideoCapture,
     disks: list[Detection | None],
@@ -130,29 +166,27 @@ def _write_cropped_frames(
     input_header: SerHeader,
     write_frame: Callable[[np.ndarray], None],
     description: str,
+    adjustment: RawAdjustment | None = None,
 ) -> None:
-    source_index = 0
+    max_value = 255.0
     with tqdm(total=frame_count, desc=description, unit="frame") as progress:
-        while True:
-            ok, frame = capture.read()
-            if not ok:
-                break
-            if source_index >= frame_count:
-                raise ValueError("Video frame count changed between processing passes")
-            width, height, color_id = _frame_layout(frame)
-            if (width, height, color_id) != (
-                input_header.width,
-                input_header.height,
-                input_header.color_id,
-            ):
-                raise ValueError("Video frame dimensions or color format changed during decoding")
-            disk = disks[source_index]
-            if disk is not None:
-                write_frame(_crop_array(frame, disk, crop_size))
-            source_index += 1
+        for _index, cropped in _iter_cropped_frames(
+            capture,
+            disks,
+            crop_size,
+            frame_count,
+            input_header,
+        ):
+            if cropped is not None:
+                if adjustment is not None:
+                    cropped = apply_raw_adjustment(
+                        cropped,
+                        input_header.color_id,
+                        adjustment,
+                        max_value,
+                    )
+                write_frame(cropped)
             progress.update(1)
-    if source_index != frame_count:
-        raise ValueError("Video frame count changed between processing passes")
 
 
 def crop_video_file(
@@ -168,6 +202,8 @@ def crop_video_file(
     square: bool = False,
     eclipse: bool = False,
     source_format: bool = False,
+    stretch_percent: float | None = None,
+    white_balance: str | tuple[float, float, float] | None = None,
     return_stats: bool = False,
 ) -> tuple[int, int] | CropResult:
     source_path = Path(source)
@@ -183,6 +219,7 @@ def crop_video_file(
         eclipse=eclipse,
         square=square,
     )
+    normalized_white_balance = normalize_white_balance(white_balance)
 
     capture = _capture(source_path)
     fps = capture.get(cv2.CAP_PROP_FPS)
@@ -249,6 +286,35 @@ def crop_video_file(
         align_to_even=source_format or input_header.color_id in (8, 9, 10, 11),
     )
     crop_size = (crop_width, crop_height)
+    mode, effective_stretch = resolve_adjustment(
+        input_header.color_id,
+        stretch_percent,
+        normalized_white_balance,
+    )
+    adjustment: RawAdjustment | None = None
+    if effective_stretch is not None:
+        def cropped_frames():
+            stats_capture = _capture(source_path)
+            try:
+                for _index, cropped in _iter_cropped_frames(
+                    stats_capture,
+                    disks,
+                    crop_size,
+                    frame_count,
+                    input_header,
+                ):
+                    if cropped is not None:
+                        yield cropped
+            finally:
+                stats_capture.release()
+
+        adjustment = compute_raw_adjustment(
+            cropped_frames(),
+            input_header.color_id,
+            mode,
+            effective_stretch,
+            255.0,
+        )
     if source_format:
         output_header = None
         start_ticks = None
@@ -290,6 +356,7 @@ def crop_video_file(
                         input_header,
                         writer.write,
                         "Writing video",
+                        adjustment,
                     )
                 finally:
                     writer.release()
@@ -307,6 +374,7 @@ def crop_video_file(
                         input_header,
                         lambda cropped: output_file.write(cropped.tobytes()),
                         "Writing SER",
+                        adjustment,
                     )
                     for index in retained_indices:
                         timestamp = start_ticks + round(index * 10_000_000 / fps)

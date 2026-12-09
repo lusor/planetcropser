@@ -12,6 +12,13 @@ from pathlib import Path
 import numpy as np
 from tqdm import tqdm
 
+from .adjust import (
+    RawAdjustment,
+    apply_raw_adjustment,
+    compute_raw_adjustment,
+    normalize_white_balance,
+    resolve_adjustment,
+)
 from .detection import Detection, detect_file_frames
 from .eclipse_stats import EclipseFrameDiagnostic
 from .ser import (
@@ -177,9 +184,19 @@ def _crop_size(
     return crop_width, crop_height
 
 
-def _crop(frame: bytes, header: SerHeader, center: Detection, size: int | tuple[int, int]) -> bytes:
+def _crop(
+    frame: bytes,
+    header: SerHeader,
+    center: Detection,
+    size: int | tuple[int, int],
+    adjustment: RawAdjustment | None = None,
+    max_value: float = 255.0,
+) -> bytes:
     image = decode_frame(frame, header)
-    return _crop_array(image, center, size, header.color_id in (8, 9, 10, 11)).tobytes()
+    cropped = _crop_array(image, center, size, header.color_id in (8, 9, 10, 11))
+    if adjustment is not None:
+        cropped = apply_raw_adjustment(cropped, header.color_id, adjustment, max_value)
+    return cropped.tobytes()
 
 
 def _crop_array(
@@ -223,6 +240,8 @@ def crop_ser_file(
     swap_endianness: bool = False,
     square: bool = False,
     eclipse: bool = False,
+    stretch_percent: float | None = None,
+    white_balance: str | tuple[float, float, float] | None = None,
     return_stats: bool = False,
 ) -> tuple[int, int] | CropResult:
     source_path = Path(source)
@@ -237,6 +256,7 @@ def crop_ser_file(
         eclipse=eclipse,
         square=square,
     )
+    normalized_white_balance = normalize_white_balance(white_balance)
 
     with source_path.open("rb") as input_file:
         header = parse_header(input_file.read(HEADER_SIZE))
@@ -279,6 +299,35 @@ def crop_ser_file(
         align_to_even=header.color_id in (8, 9, 10, 11),
     )
     crop_size = (crop_width, crop_height)
+    mode, effective_stretch = resolve_adjustment(
+        header.color_id,
+        stretch_percent,
+        normalized_white_balance,
+    )
+    max_value = 255.0 if header.bytes_per_sample == 1 else 65535.0
+    adjustment: RawAdjustment | None = None
+    if effective_stretch is not None:
+        def cropped_frames():
+            with source_path.open("rb") as stats_file:
+                stats_file.seek(HEADER_SIZE)
+                for index, frame in enumerate(iter_frame_bytes(stats_file, header)):
+                    disk = disks[index]
+                    if disk is not None:
+                        image = decode_frame(frame, header)
+                        yield _crop_array(
+                            image,
+                            disk,
+                            crop_size,
+                            header.color_id in (8, 9, 10, 11),
+                        )
+
+        adjustment = compute_raw_adjustment(
+            cropped_frames(),
+            header.color_id,
+            mode,
+            effective_stretch,
+            max_value,
+        )
     output_header = encode_header(header, crop_width, crop_height, len(retained_indices))
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -298,7 +347,16 @@ def crop_ser_file(
                     for index, frame in enumerate(iter_frame_bytes(input_file, header)):
                         disk = disks[index]
                         if disk is not None:
-                            output_file.write(_crop(frame, header, disk, crop_size))
+                            output_file.write(
+                                _crop(
+                                    frame,
+                                    header,
+                                    disk,
+                                    crop_size,
+                                    adjustment,
+                                    max_value,
+                                )
+                            )
                         progress.update(1)
                 output_file.write(trailing)
         os.chmod(temporary_path, source_path.stat().st_mode)

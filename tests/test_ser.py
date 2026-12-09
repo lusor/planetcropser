@@ -10,13 +10,33 @@ from planetcropser.processing import crop_ser_file
 from planetcropser.ser import HEADER_SIZE, parse_header
 
 
-def _write_ser(path, frames, width, height, timestamps=b""):
+def _write_ser(
+    path,
+    frames,
+    width,
+    height,
+    timestamps=b"",
+    *,
+    color_id=0,
+    depth=8,
+    flag=1,
+):
     header = bytearray(HEADER_SIZE)
     header[:14] = b"LUCAM-RECORDER"
-    for offset, value in ((14, 0), (18, 0), (22, 1), (26, width), (30, height), (34, 8), (38, len(frames))):
+    for offset, value in (
+        (14, 0),
+        (18, color_id),
+        (22, flag),
+        (26, width),
+        (30, height),
+        (34, depth),
+        (38, len(frames)),
+    ):
         struct.pack_into("<I", header, offset, value)
     header[42:53] = b"test-cam-01"
-    path.write_bytes(bytes(header) + b"".join(frame.tobytes() for frame in frames) + timestamps)
+    dtype = np.uint8 if depth == 8 else (">u2" if flag else "<u2")
+    data = b"".join(frame.astype(dtype).tobytes() for frame in frames)
+    path.write_bytes(bytes(header) + data + timestamps)
     return bytes(header)
 
 
@@ -311,3 +331,203 @@ def test_crop_ser_has_no_eclipse_diagnostics_without_eclipse(tmp_path):
     result = crop_ser_file(source, output, margin=0.0, return_stats=True)
 
     assert result.eclipse_frames is None
+
+
+def _read_ser_frames(path):
+    data = path.read_bytes()
+    header = parse_header(data[:HEADER_SIZE])
+    if header.bytes_per_sample == 1:
+        dtype = np.dtype("u1")
+    else:
+        dtype = np.dtype(">u2" if header.little_endian else "<u2")
+    shape = (header.height, header.width)
+    if header.channels == 3:
+        shape += (3,)
+    frames = np.frombuffer(
+        data[HEADER_SIZE:HEADER_SIZE + header.frame_size * header.frame_count],
+        dtype=dtype,
+    ).reshape((header.frame_count,) + shape)
+    return header, frames
+
+
+def test_ser_stretch_uses_one_global_scale_across_written_frames(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    first = np.zeros((4, 4), dtype=np.uint8)
+    second = np.zeros((4, 4), dtype=np.uint8)
+    first[2, 2] = 100
+    second[2, 2] = 200
+    _write_ser(source, [first, second], 4, 4)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    crop_ser_file(source, output, margin=0, stretch_percent=100)
+
+    _, frames = _read_ser_frames(output)
+    assert frames[0].max() in (127, 128)
+    assert frames[1].max() == 255
+
+
+def test_ser_white_balance_triggers_implicit_stretch(tmp_path, monkeypatch):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    frame[2, 2] = (100, 200, 50)
+    _write_ser(source, [frame], 4, 4, color_id=100)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    crop_ser_file(source, output, margin=0, white_balance="gray-world")
+
+    _, frames = _read_ser_frames(output)
+    assert frames[0, 1, 1].tolist() == [255, 255, 255]
+
+
+def test_ser_explicit_none_white_balance_does_not_stretch(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    frame[2, 2] = (100, 200, 50)
+    _write_ser(source, [frame], 4, 4, color_id=100)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    crop_ser_file(source, output, margin=0, white_balance="none")
+
+    _, frames = _read_ser_frames(output)
+    assert frames[0, 1, 1].tolist() == [100, 200, 50]
+
+
+def test_ser_allows_zero_white_balance_gain(tmp_path, monkeypatch):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    frame[2, 2] = (100, 200, 50)
+    _write_ser(source, [frame], 4, 4, color_id=100)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    crop_ser_file(
+        source,
+        output,
+        margin=0,
+        stretch_percent=100,
+        white_balance=(0.0, 1.0, 1.0),
+    )
+
+    _, frames = _read_ser_frames(output)
+    assert frames[0, 1, 1].tolist() == [0, 255, 64]
+
+
+def test_ser_rejects_all_zero_white_balance_gains(tmp_path):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+
+    with pytest.raises(ValueError, match="At least one"):
+        crop_ser_file(source, output, white_balance=(0.0, 0.0, 0.0))
+
+    assert not output.exists()
+
+
+def test_ser_rejects_explicit_gains_for_mono(tmp_path, monkeypatch):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    _write_ser(source, [np.zeros((4, 4), dtype=np.uint8)], 4, 4)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    with pytest.raises(ValueError, match="not supported for mono input"):
+        crop_ser_file(source, output, white_balance=(1.0, 1.0, 1.0))
+
+    assert not output.exists()
+
+
+def test_ser_stretch_preserves_16_bit_depth_and_full_range(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((4, 4), dtype=np.uint16)
+    frame[2, 2] = 1000
+    _write_ser(source, [frame], 4, 4, depth=16, flag=0)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(2, 2, 2, 2),
+    )
+
+    crop_ser_file(source, output, margin=0, stretch_percent=50)
+
+    header, frames = _read_ser_frames(output)
+    assert header.pixel_depth == 16
+    assert frames.dtype == np.dtype("<u2")
+    assert int(frames[0, 1, 1]) == 32768
+
+
+def test_ser_bayer_white_balance_applies_raw_gains(tmp_path, monkeypatch):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((4, 4), dtype=np.uint8)
+    frame[0, 0] = 20
+    frame[0, 1] = 40
+    frame[1, 0] = 40
+    frame[1, 1] = 80
+    _write_ser(source, [frame], 4, 4, color_id=8)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(1, 1, 2, 2),
+    )
+
+    crop_ser_file(
+        source,
+        output,
+        margin=0,
+        stretch_percent=100,
+        white_balance=(2.0, 1.0, 1.0),
+    )
+
+    header, frames = _read_ser_frames(output)
+    assert header.color_id == 8
+    assert frames[0].tolist() == [[32, 64], [64, 255]]
+
+
+def test_ser_stretch_stats_ignore_pixels_outside_the_crop(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "input.ser"
+    output = tmp_path / "output.ser"
+    frame = np.zeros((8, 8), dtype=np.uint8)
+    frame[0, 0] = 255
+    frame[6, 6] = 100
+    _write_ser(source, [frame], 8, 8)
+    monkeypatch.setattr(
+        detection,
+        "detect_blackpoint_disk",
+        lambda *args, **kwargs: Detection(6, 6, 2, 2),
+    )
+
+    crop_ser_file(source, output, margin=0, stretch_percent=100)
+
+    _, frames = _read_ser_frames(output)
+    assert frames[0].max() == 255

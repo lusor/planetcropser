@@ -13,6 +13,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .adjust import (
+    normalize_white_balance,
+    validate_stretch_percent,
+    white_balance_mode as _resolve_white_balance_mode,
+)
 from .detection import BAYER_CODES, BAYER_IDS, Detection
 from .eclipse_stats import EclipseFrameDiagnostic
 from .processing import (
@@ -35,8 +40,6 @@ from .ser import (
 )
 from .video import _capture, _frame_layout
 
-_WHITE_BALANCE_MODES = {"none", "gray-world", "white-patch"}
-
 
 @dataclass(frozen=True)
 class GifResult:
@@ -56,35 +59,7 @@ def _validate_gif_options(
         raise ValueError("GIF duration must be greater than 0")
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError("GIF frame rate must be greater than 0")
-    if not math.isfinite(stretch_percent) or not 0 < stretch_percent <= 100:
-        raise ValueError("GIF stretch percent must be greater than 0 and at most 100")
-
-
-def _normalize_white_balance(
-    value: str | tuple[float, float, float] | None,
-) -> str | tuple[float, float, float] | None:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in _WHITE_BALANCE_MODES:
-            return text
-        parts: list[str] = text.split(",")
-    else:
-        parts = [str(part) for part in value]
-    if len(parts) != 3:
-        raise ValueError(
-            "GIF white balance must be none, gray-world, white-patch, or R,G,B"
-        )
-    try:
-        gains = tuple(float(part) for part in parts)
-    except ValueError as exc:
-        raise ValueError(
-            "GIF white balance must be none, gray-world, white-patch, or R,G,B"
-        ) from exc
-    if any(not math.isfinite(gain) or gain <= 0 for gain in gains):
-        raise ValueError("GIF white-balance multipliers must be positive")
-    return (gains[0], gains[1], gains[2])
+    validate_stretch_percent(stretch_percent)
 
 
 def _select_frame_indices(indices: list[int], count: int) -> list[int]:
@@ -115,17 +90,11 @@ def _white_balance_mode(
     color_id: int,
     white_balance: str | tuple[float, float, float] | None,
 ) -> str | tuple[float, float, float]:
-    if color_id in BAYER_IDS:
-        return "gray-world" if white_balance is None else white_balance
-    if isinstance(white_balance, tuple):
-        if color_id == 0:
-            raise ValueError(
-                "Explicit GIF white-balance gains are not supported for mono input"
-            )
-        return white_balance
-    if color_id == 0:
-        return "none"
-    return "none" if white_balance is None else white_balance
+    return _resolve_white_balance_mode(
+        color_id,
+        white_balance,
+        bayer_default="gray-world",
+    )
 
 
 def _gains_and_scale(
@@ -598,7 +567,7 @@ def create_gif(
         square=square,
     )
     _validate_gif_options(duration, fps, stretch_percent)
-    normalized_white_balance = _normalize_white_balance(white_balance)
+    normalized_white_balance = normalize_white_balance(white_balance)
     if source_path.suffix.lower() == ".ser":
         return _gif_ser_file(
             source_path,

@@ -182,6 +182,38 @@ If automatic detection fails, a target that is not bright enough, is fully
 obscured, or is clipped by the frame edge cannot be located from image data
 alone.
 
+## White balance and stretch
+
+White balance and histogram stretch apply to every output mode: SER, source-format
+video, and animated GIF. Both are calculated globally across the frames that are
+actually written, after cropping, so every written frame shares one gain per
+channel and one stretch scale. Black remains 0 and the brightest adjusted pixel
+is mapped to `--stretch-percent` of the output range.
+
+`--white-balance` accepts `none`, `gray-world`, `white-patch`, or explicit
+red, green, and blue multipliers such as `1.0,0.8,1.2`. Gray-world equalizes the
+per-channel means; white-patch equalizes the per-channel maxima (max-RGB).
+Multipliers may be zero to suppress a channel, but at least one must be positive
+and none may exceed 65535. Explicit multipliers are rejected for mono input.
+On mono input the named methods are no-ops.
+
+`--stretch-percent` must be greater than 0 and at most 100. For SER output the
+percentage is of the full storage range (255 for 8-bit and 65535 for 16-bit).
+Adjusted SER output keeps the source bit depth. For Bayer SER, gains are applied
+directly to the raw mosaic samples by color, so the output remains a true Bayer
+frame; it is not debayered or re-mosaiced.
+
+Without either option, SER and source-format video are unchanged. If white
+balance is active but `--stretch-percent` is omitted, stretch defaults to 100.
+An explicit `--white-balance none` does not trigger that implicit stretch. GIF
+output keeps its own defaults: stretch 100 and gray-world for Bayer input.
+
+```bash
+planetcropser input.ser --white-balance gray-world
+planetcropser input.ser --stretch-percent 90
+planetcropser input.ser --white-balance 1.0,0.8,1.2 --stretch-percent 95
+```
+
 ## Animated GIF output
 
 Pass `--gif` to write only an animated GIF instead of SER or source-format video.
@@ -196,19 +228,9 @@ if fewer frames remain, all of them are used. Each selected frame is centered on
 its own detection using the same crop size as normal output. The GIF overwrites
 an existing destination atomically and inherits the source file's permissions.
 
-Bayer SER frames are debayered with bilinear interpolation. White balance
-defaults to gray-world for Bayer SER and to none for all other input. Select a
-mode with `--gif-white-balance none`,
-`--gif-white-balance gray-world`, `--gif-white-balance white-patch`, or provide
-explicit red, green, and blue multipliers such as
-`--gif-white-balance 1.0,0.8,1.2`. Gray-world equalizes the per-channel means
-across the selected frames; white-patch equalizes their per-channel maxima
-(max-RGB). On mono input both methods are no-ops, and explicit multipliers are
-rejected. Color non-Bayer input applies the selected method or multipliers.
-
-A single histogram stretch is calculated across the selected frames: black
-remains 0 and the brightest pixel is mapped to `--gif-stretch-percent` of the
-8-bit range (default: 100). GIFs use one global 256-color palette.
+Bayer SER frames are debayered with bilinear interpolation. The white balance
+and stretch described above are computed across the selected GIF frames, and
+GIFs use one global 256-color palette.
 
 GIF delays are stored in centiseconds, so the encoded frame rate is
 `100 / round(100 / fps)`. For example, 10 fps is exact; 30 fps becomes a 3

@@ -365,3 +365,108 @@ def test_video_eclipse_crop_uses_the_circular_limb(tmp_path):
     assert result.eclipse_frames is not None
     assert result.eclipse_frames[0].status == "accepted"
     assert result.eclipse_frames[0].contrast is not None
+
+
+def _fake_capture_factory(frames):
+    class FakeCapture:
+        def __init__(self):
+            self.frames = iter(frames)
+
+        def isOpened(self):
+            return True
+
+        def get(self, prop):
+            if prop == cv2.CAP_PROP_FPS:
+                return 10.0
+            if prop == cv2.CAP_PROP_FRAME_COUNT:
+                return float(len(frames))
+            return 0
+
+        def read(self):
+            try:
+                return True, next(self.frames).copy()
+            except StopIteration:
+                return False, None
+
+        def release(self):
+            pass
+
+    return lambda path: FakeCapture()
+
+
+def _read_ser_video_frames(path):
+    data = path.read_bytes()
+    header = parse_header(data[:HEADER_SIZE])
+    frames = np.frombuffer(
+        data[HEADER_SIZE:HEADER_SIZE + header.frame_size * header.frame_count],
+        dtype=np.uint8,
+    ).reshape(
+        (header.frame_count, header.height, header.width, header.channels)
+    )
+    return header, frames
+
+
+def test_video_stretch_uses_one_global_scale_across_written_frames(
+    tmp_path, monkeypatch
+):
+    frames = []
+    for value in (100, 200):
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+        frame[2, 2] = (value, value, value)
+        frames.append(frame)
+    monkeypatch.setattr(video, "_capture", _fake_capture_factory(frames))
+    monkeypatch.setattr(
+        video,
+        "_detect_frames",
+        lambda *args, **kwargs: [Detection(2, 2, 2, 2), Detection(2, 2, 2, 2)],
+    )
+    source = tmp_path / "input.avi"
+    source.write_bytes(b"source")
+    output = tmp_path / "output.ser"
+
+    crop_video_file(source, output, margin=0, stretch_percent=100)
+
+    _, rendered = _read_ser_video_frames(output)
+    assert rendered[0].max() in (127, 128)
+    assert rendered[1].max() == 255
+
+
+def test_video_source_format_applies_adjustment(tmp_path, monkeypatch):
+    frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    frame[2, 2] = (100, 200, 40)
+    written = []
+
+    class FakeWriter:
+        def write(self, image):
+            written.append(image.copy())
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(video, "_capture", _fake_capture_factory([frame]))
+    monkeypatch.setattr(
+        video,
+        "_detect_frames",
+        lambda *args, **kwargs: [Detection(2, 2, 2, 2)],
+    )
+    monkeypatch.setattr(
+        video,
+        "_open_video_writer",
+        lambda *args, **kwargs: FakeWriter(),
+    )
+    source = tmp_path / "input.avi"
+    source.write_bytes(b"source")
+    output = tmp_path / "output.avi"
+
+    crop_video_file(
+        source,
+        output,
+        margin=0,
+        source_format=True,
+        stretch_percent=100,
+        white_balance=(0.0, 1.0, 1.0),
+    )
+
+    pixel = written[0][1, 1].tolist()
+    assert pixel[0] in (127, 128)
+    assert pixel[1:] == [255, 0]

@@ -787,9 +787,9 @@ def test_gif_options_can_be_selected_from_cli(monkeypatch, tmp_path):
             "2.5",
             "--gif-fps",
             "12.5",
-            "--gif-stretch-percent",
+            "--stretch-percent",
             "90",
-            "--gif-white-balance",
+            "--white-balance",
             "1.0,0.8,1.2",
         ],
     )
@@ -906,7 +906,7 @@ def test_gif_named_white_balance_is_forwarded(monkeypatch, tmp_path, value):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["planetcropser", str(source), "--gif", "--gif-white-balance", value],
+        ["planetcropser", str(source), "--gif", "--white-balance", value],
     )
 
     assert cli.main() == 0
@@ -921,8 +921,151 @@ def test_gif_auto_white_balance_is_rejected(monkeypatch, tmp_path):
             "planetcropser",
             str(tmp_path / "input.ser"),
             "--gif",
-            "--gif-white-balance",
+            "--white-balance",
             "auto",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_non_gif_adjustment_options_are_forwarded(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(source),
+            "--no-winjupos",
+            "--stretch-percent",
+            "80",
+            "--white-balance",
+            "gray-world",
+        ],
+    )
+
+    assert cli.main() == 0
+    assert captured["stretch_percent"] == 80.0
+    assert captured["white_balance"] == "gray-world"
+
+
+def test_non_gif_adjustment_options_default_to_none(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys, "argv", ["planetcropser", str(source), "--no-winjupos"]
+    )
+
+    assert cli.main() == 0
+    assert captured["stretch_percent"] is None
+    assert captured["white_balance"] is None
+
+
+def test_adjustment_options_are_forwarded_to_watch_directory(
+    monkeypatch, tmp_path
+):
+    captured = {}
+
+    def fake_watch_directory(directory, **kwargs):
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli.watch, "watch_directory", fake_watch_directory)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path),
+            "--watch",
+            "--stretch-percent",
+            "90",
+            "--white-balance",
+            "white-patch",
+        ],
+    )
+
+    assert cli.main() == 0
+    assert captured["stretch_percent"] == 90.0
+    assert captured["white_balance"] == "white-patch"
+
+
+def test_white_balance_allows_zero_gain_from_cli(monkeypatch, tmp_path):
+    source = tmp_path / "saturn.ser"
+    source.write_bytes(b"")
+    captured = {}
+
+    def fake_crop_ser_file(input_path, output_path, **kwargs):
+        captured.update(kwargs)
+        return 100, 100
+
+    monkeypatch.setattr(cli, "crop_ser_file", fake_crop_ser_file)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(source),
+            "--no-winjupos",
+            "--white-balance",
+            "0,1,1",
+        ],
+    )
+
+    assert cli.main() == 0
+    assert captured["white_balance"] == (0.0, 1.0, 1.0)
+
+
+@pytest.mark.parametrize("value", ["65536,1,1", "0,0,0", "-1,1,1"])
+def test_white_balance_rejects_invalid_gains_from_cli(
+    monkeypatch, tmp_path, value
+):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path / "input.ser"),
+            "--white-balance",
+            value,
+        ],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 2
+
+
+def test_old_gif_adjustment_flags_are_rejected(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "planetcropser",
+            str(tmp_path / "input.ser"),
+            "--gif",
+            "--gif-stretch-percent",
+            "90",
         ],
     )
 

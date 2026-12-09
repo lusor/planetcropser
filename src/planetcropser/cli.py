@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from . import watch
+from .adjust import normalize_white_balance, validate_stretch_percent
 from .eclipse_stats import report_eclipse_quality
 from .pipeline import (
     DEFAULT_MAX_DROPPED_PERCENT,
@@ -84,36 +85,25 @@ def _gif_fps(value: str) -> float:
     return parsed
 
 
-def _gif_stretch_percent(value: str) -> float:
+def _stretch_percent(value: str) -> float:
     try:
         parsed = float(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be greater than 0 and at most 100") from exc
-    if not math.isfinite(parsed) or not 0 < parsed <= 100:
-        raise argparse.ArgumentTypeError("must be greater than 0 and at most 100")
+    try:
+        validate_stretch_percent(parsed)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
     return parsed
 
 
-def _gif_white_balance(value: str) -> str | tuple[float, float, float]:
-    text = value.strip().lower()
-    if text in {"none", "gray-world", "white-patch"}:
-        return text
-    parts = text.split(",")
-    if len(parts) != 3:
-        raise argparse.ArgumentTypeError(
-            "must be none, gray-world, white-patch, or R,G,B"
-        )
+def _white_balance(value: str) -> str | tuple[float, float, float]:
     try:
-        gains = tuple(float(part) for part in parts)
+        normalized = normalize_white_balance(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            "must be none, gray-world, white-patch, or R,G,B"
-        ) from exc
-    if any(not math.isfinite(gain) or gain <= 0 for gain in gains):
-        raise argparse.ArgumentTypeError(
-            "must be none, gray-world, white-patch, or positive R,G,B"
-        )
-    return (gains[0], gains[1], gains[2])
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    assert normalized is not None
+    return normalized
 
 
 def main() -> int:
@@ -212,19 +202,22 @@ def main() -> int:
         help="GIF frame rate (default: 10)",
     )
     parser.add_argument(
-        "--gif-stretch-percent",
-        type=_gif_stretch_percent,
+        "--stretch-percent",
+        type=_stretch_percent,
         default=None,
         metavar="PERCENT",
-        help="brightest GIF pixel as a percentage of the 8-bit range (default: 100)",
+        help=(
+            "map the brightest pixel to this percentage of the output range "
+            "(default: 100 for GIF, otherwise only when white balance is active)"
+        ),
     )
     parser.add_argument(
-        "--gif-white-balance",
-        type=_gif_white_balance,
+        "--white-balance",
+        type=_white_balance,
         default=None,
         metavar="none|gray-world|white-patch|R,G,B",
         help=(
-            "GIF white balance (default: gray-world for Bayer SER, none "
+            "white balance (default: gray-world for Bayer GIF output, none "
             "otherwise)"
         ),
     )
@@ -277,12 +270,7 @@ def main() -> int:
     if args.eclipse and not getattr(args, "winjupos_explicit", False):
         winjupos = False
     input_path = Path(args.input)
-    gif_options = (
-        args.gif_duration,
-        args.gif_fps,
-        args.gif_stretch_percent,
-        args.gif_white_balance,
-    )
+    gif_options = (args.gif_duration, args.gif_fps)
     if not args.gif and any(value is not None for value in gif_options):
         parser.error("--gif-* options require --gif")
     if args.eclipse and args.square:
@@ -335,11 +323,11 @@ def main() -> int:
                 duration=args.gif_duration if args.gif_duration is not None else 10.0,
                 fps=args.gif_fps if args.gif_fps is not None else 10.0,
                 stretch_percent=(
-                    args.gif_stretch_percent
-                    if args.gif_stretch_percent is not None
+                    args.stretch_percent
+                    if args.stretch_percent is not None
                     else 100.0
                 ),
-                white_balance=args.gif_white_balance,
+                white_balance=args.white_balance,
                 swap_endianness=args.swap_endianness,
                 **options,
             )
@@ -368,6 +356,8 @@ def main() -> int:
                 max_dropped_percent=max_dropped_percent,
                 eclipse_stats=eclipse_stats,
                 swap_endianness=args.swap_endianness,
+                stretch_percent=args.stretch_percent,
+                white_balance=args.white_balance,
                 **options,
             )
 
@@ -387,6 +377,8 @@ def main() -> int:
             max_dropped_percent=max_dropped_percent,
             ser_processor=crop_ser_file,
             video_processor=crop_video_file,
+            stretch_percent=args.stretch_percent,
+            white_balance=args.white_balance,
             **options,
         )
         report_outcome(
