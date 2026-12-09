@@ -6,10 +6,20 @@ from pathlib import Path
 
 import pytest
 
-from planetcropser import cli
+from planetcropser import __version__, cli
 from planetcropser.eclipse_stats import EclipseFrameDiagnostic
 from planetcropser.gif import GifResult
 from planetcropser.processing import CropResult
+
+
+def test_version_flag_prints_package_version(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["planetcropser", "--version"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main()
+
+    assert excinfo.value.code == 0
+    assert capsys.readouterr().out.strip() == f"planetcropser {__version__}"
 
 
 def test_no_winjupos_output_name_uses_input_stem(monkeypatch, tmp_path):

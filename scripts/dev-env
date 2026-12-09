@@ -1,0 +1,112 @@
+#!/bin/sh
+# Resolve or create a development environment for this checkout.
+#
+# Prints the path of a Python interpreter that has pytest, the runtime
+# dependencies, and an editable import of this repository. If none exists, the
+# environment is created in a per-machine cache outside the repository, so a
+# host checkout and a sandbox mount never share interpreter paths.
+set -eu
+
+usage() {
+    cat >&2 <<'EOF'
+usage: scripts/dev-env [--check]
+
+Print the path of a Python interpreter with this checkout's test environment.
+Without --check, create the environment first when none is usable.
+
+  PLANETCROPSER_DEV_VENV   environment directory
+                           (default: ${XDG_CACHE_HOME:-$HOME/.cache}/planetcropser/venv)
+  PLANETCROPSER_PYTHON     interpreter to try before all others
+EOF
+}
+
+check_only=0
+case "${1:-}" in
+    "") ;;
+    --check) check_only=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+esac
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+venv=${PLANETCROPSER_DEV_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/planetcropser/venv}
+
+# Succeeds only when the interpreter runs, the dependencies import, and
+# planetcropser resolves to this checkout rather than an installed copy.
+probe() {
+    [ -x "$1" ] || return 1
+    "$1" - "$repo_root" >/dev/null 2>&1 <<'PY'
+import sys
+from pathlib import Path
+
+import cv2  # noqa: F401
+import numpy  # noqa: F401
+import PIL  # noqa: F401
+import pytest  # noqa: F401
+import tqdm  # noqa: F401
+
+import planetcropser
+
+expected = Path(sys.argv[1]).resolve() / "src" / "planetcropser"
+if Path(planetcropser.__file__).resolve().parent != expected:
+    raise SystemExit("planetcropser is imported from the wrong location")
+PY
+}
+
+usable() {
+    resolved=$(command -v "$1" 2>/dev/null) || return 1
+    probe "$resolved" || return 1
+    printf '%s\n' "$resolved"
+}
+
+resolve() {
+    for candidate in \
+        "${PLANETCROPSER_PYTHON:-}" \
+        "$repo_root/.venv/bin/python" \
+        "$venv/bin/python" \
+        python3 \
+        python
+    do
+        [ -n "$candidate" ] || continue
+        usable "$candidate" && return 0
+    done
+    return 1
+}
+
+if resolve; then
+    exit 0
+fi
+
+if [ "$check_only" -eq 1 ]; then
+    echo "dev-env: no usable environment" >&2
+    echo "dev-env: run scripts/dev-env to create one" >&2
+    exit 1
+fi
+
+if ! mkdir -p "$(dirname -- "$venv")"; then
+    echo "dev-env: cannot create $venv" >&2
+    exit 1
+fi
+
+if command -v uv >/dev/null 2>&1; then
+    echo "dev-env: creating $venv with uv" >&2
+    uv venv --python 3.12 "$venv" >&2
+    ( cd "$repo_root" && uv pip install --python "$venv/bin/python" -e '.[test]' ) >&2
+elif command -v python3 >/dev/null 2>&1 && python3 -m venv --help >/dev/null 2>&1; then
+    echo "dev-env: creating $venv with python3 -m venv" >&2
+    python3 -m venv "$venv" >&2
+    ( cd "$repo_root" && "$venv/bin/python" -m pip install -e '.[test]' ) >&2
+else
+    echo "dev-env: no Python with venv support and no uv found" >&2
+    cat >&2 <<'EOF'
+Install Python 3.10+ with venv (for example
+'sudo apt install python3 python3-venv'), install uv
+(https://docs.astral.sh/uv/), or point PLANETCROPSER_PYTHON at an interpreter.
+EOF
+    exit 1
+fi
+
+if ! resolve; then
+    echo "dev-env: environment created at $venv but the check still fails" >&2
+    exit 1
+fi

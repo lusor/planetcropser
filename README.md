@@ -35,9 +35,40 @@ writing an output file.
 
 ## Install
 
+Requires Python 3.10 or newer.
+
 ```bash
-python -m pip install -e .
+pipx install https://github.com/lusor/planetcropser/archive/refs/tags/v0.1.0.tar.gz
 ```
+
+Without pipx, install with pip instead:
+
+```bash
+python3 -m pip install https://github.com/lusor/planetcropser/archive/refs/tags/v0.1.0.tar.gz
+```
+
+On Windows, replace `python3` with `py` in the pip command.
+
+With [uv](https://docs.astral.sh/uv/), `uv tool install <same URL>` does the same.
+
+`planetcropser --version` confirms the install and `planetcropser --help` lists
+all options. To update, install the newer release URL the same way. If a module
+such as `cv2`, `PIL`, or `tqdm` is reported missing, re-run the install command.
+
+### Running from a git checkout
+
+To keep the program updated with `git pull` instead of reinstalling releases,
+install the checkout itself:
+
+```bash
+git clone https://github.com/lusor/planetcropser
+cd planetcropser
+pipx install --editable .
+```
+
+Pulled code changes take effect immediately. After a change to the project's
+dependencies, run `pipx reinstall planetcropser`; `pipx upgrade` skips editable
+installs. With uv, `uv tool install --editable .` does the same.
 
 ## Use
 
@@ -285,7 +316,19 @@ planetcropser --help
 
 ## Development
 
+Install the checkout in editable mode in a virtual environment, including the
+test dependencies, so `planetcropser` runs your working tree:
+
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate          # Windows: .venv\Scripts\activate
 python -m pip install -e '.[test]'
-pytest
+python -m pytest
 ```
+
+With [uv](https://docs.astral.sh/uv/), `uv run --extra test pytest` creates the
+environment, installs the test dependencies, and runs the suite in one step.
+
+In a container or sandbox where the host `.venv` cannot run, `scripts/dev-env`
+creates a machine-local environment in `~/.cache/planetcropser/venv` and prints
+its interpreter; `scripts/dev-env --check` only reports whether one is usable.

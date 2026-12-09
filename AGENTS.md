@@ -2,15 +2,16 @@
 
 ## Setup and commands
 
-- Python >= 3.10, `src/` layout, editable install: `python -m pip install -e '.[test]'`
-- Tests: `python -m pytest`
-- Focused test: `python -m pytest tests/test_ser.py::test_crops_a_bright_object_using_its_box`
+- Python >= 3.10, `src/` layout. Run `scripts/dev-env --check` to get the test interpreter; it prints a path only when pytest, the runtime deps, and an editable import of this checkout are all present. If it exits non-zero, run `scripts/dev-env` to create the environment in `${XDG_CACHE_HOME:-~/.cache}/planetcropser/venv` (`PLANETCROPSER_DEV_VENV` overrides), then use the printed path.
+- Tests: `<printed python> -m pytest`
+- Focused test: `<printed python> -m pytest tests/test_ser.py::test_crops_a_bright_object_using_its_box`
 - There is no lint, format, typecheck, pre-commit, or CI config; do not invent commands.
-- In this workspace the system `python3` has the package and test deps. The local `.venv/` is incomplete (no pytest/deps); don't assume activating it works.
+- Do not create `.venv/` in this repository from a sandbox, do not install into a system interpreter, and do not run apt, sudo, or tool downloads without asking the user first. A host-created `.venv` cannot run inside a sandbox and a sandbox-created one cannot run on the host.
+- Version lives in `src/planetcropser/__init__.py`; releases are tagged `vX.Y.Z` by `./release.sh X.Y.Z`. Agents must never run it, tag, push, or create a release.
 
 ## Architecture
 
-- CLI entrypoints: `planetcropser` -> `planetcropser.cli:main`; `python -m planetcropser` -> `__main__`.
+- CLI entrypoints: `planetcropser` -> `planetcropser.cli:main`; `python -m planetcropser` -> `__main__`. `--version` prints the package version from `planetcropser.__version__` (the single source; `pyproject.toml` reads it via `attr:`).
   One-shot and watch modes both call `pipeline.process_file`, which routes `.ser` input to `processing.crop_ser_file` and all other suffixes to `video.crop_video_file` and handles optional source deletion; both modes build default output names with `pipeline.output_path_for`. WinJUPOS naming is enabled by default (`--no-winjupos` disables it, and `--eclipse` disables it unless `--winjupos` is explicit) and names default outputs `YYYY-MM-DD-HHMM_T_<source stem>_cropped<ext>` (UTC, tenths of a minute; an existing WinJUPOS timestamp is removed from the copied stem). The time is the mid-capture time: an existing WinJUPOS timestamp in the source filename, else a SER header's UTC start (midpoint when trailing frame timestamps are available), else the source mtime; explicit outputs take precedence. Both modes report outcomes through `pipeline.report_outcome` via logging, and share output-extension validation and the default dropped-percent constant.
 - `--gif` bypasses `pipeline.process_file` and calls `gif.create_gif`; `pipeline.process_file` rejects `.gif` input and the watcher ignores `.gif` paths. GIF output defaults to `<input-stem>.gif` and must use `.gif`; `--gif` conflicts with `--delete`, `--watch`, `--source-format`, and explicit WinJUPOS flags. GIF export is two-pass: detect all frames, retain valid frames, select evenly spaced frames for `duration*fps` (all when fewer), then compute global white balance and stretch across selected frames before rendering. Bayer SER is debayered bilinearly. GIF defaults are stretch 100 and gray-world for Bayer input. A single 256-color palette is used, with the brightest color preserved, and the destination is replaced atomically. GIF delays are uniform centiseconds via `round(100 / fps)`, so non-divisors of 100 change the effective frame rate.
 - `--white-balance` and `--stretch-percent` apply to SER, source-format video, and GIF output. Both are global across the frames actually written, after cropping: one gain per channel and one stretch scale. Non-GIF defaults are no adjustment; if an active white balance is requested without `--stretch-percent`, stretch defaults to 100, while explicit `--white-balance none` does not trigger it. Modes are none, gray-world, white-patch, and explicit R,G,B; gains may be zero but at least one must be positive and none may exceed 65535. Named modes are no-ops on mono; explicit gains are rejected for mono. SER stretch is a percentage of the full storage range (255 or 65535) and keeps source depth. Bayer SER gains are applied directly to raw mosaic samples, so output stays Bayer.
@@ -29,7 +30,8 @@
 ## Testing notes
 
 - `tests/fixtures/` contains committed SER frames and a PNG used by detection tests.
-- `testfiles/` is gitignored sample media; do not make tests depend on it.
+- `tests/conftest.py` fails collection when `planetcropser` is imported from outside this checkout's `src/`, so use the interpreter from `scripts/dev-env --check`.
+- Tests live in `tests/`; do not add tests elsewhere or make them depend on untracked sample media.
 - Video tests synthesize AVI/MP4 clips and `pytest.skip` when the local OpenCV codec is unavailable. Source-format output is tested by decoding the result with OpenCV, not by inspecting container metadata.
 - GIF tests live in `tests/test_gif.py` and CLI coverage in `tests/test_cli.py`; they require Pillow, which is now a runtime dependency. Tests use synthetic SER/video frames and inspect GIF frames with Pillow. White-balance/stretch unit coverage lives in `tests/test_adjust.py`; SER and video adjustment coverage is in `tests/test_ser.py` and `tests/test_video.py`.
 - Detection/processing tests monkeypatch `detection.detect_blackpoint_disk` to control geometry.

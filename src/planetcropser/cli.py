@@ -7,7 +7,7 @@ import logging
 import math
 from pathlib import Path
 
-from . import watch
+from . import __version__, watch
 from .adjust import normalize_white_balance, validate_stretch_percent
 from .eclipse_stats import report_eclipse_quality
 from .pipeline import (
@@ -113,6 +113,11 @@ def main() -> int:
             "Detect and crop a planet, the Sun, or the Moon from SER or video "
             "input; also works for any bright object."
         ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "input",

@@ -1,20 +1,40 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "planetcropser"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Crop planets, the Sun, and the Moon from SER and video files; also works for any bright object"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
 dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8", "Pillow>=10", "tqdm>=4.66"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
+[project.urls]
+Homepage = "https://github.com/lusor/planetcropser"
+Repository = "https://github.com/lusor/planetcropser"
+Issues = "https://github.com/lusor/planetcropser/issues"
+Releases = "https://github.com/lusor/planetcropser/releases"
+
 [project.scripts]
 planetcropser = "planetcropser.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "planetcropser.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
