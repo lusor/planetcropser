@@ -17,7 +17,7 @@ sed -i -E "s/^__version__ = \".*\"/__version__ = \"$version\"/" src/planetcropse
 sed -i -E "s#/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#/refs/tags/$tag.tar.gz#" README.md
 
 git add src/planetcropser/__init__.py README.md
-git commit -m "chore: release $version"
+git commit --allow-empty -m "chore: release $version"
 git tag -a "$tag" -m "$tag"
 
 cat <<EOF
