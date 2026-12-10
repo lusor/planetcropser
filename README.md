@@ -33,6 +33,8 @@ Frames where no target is detected are omitted from the output and logged as
 warnings. If no frame contains a detectable target, processing fails without
 writing an output file.
 
+**AI assistance:** This project was built with the help of AI coding assistants.
+
 ## Install
 
 Requires Python 3.10 or newer.
