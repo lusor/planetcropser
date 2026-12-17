@@ -1,3 +1,4 @@
+import logging
 import struct
 
 import cv2
@@ -290,6 +291,38 @@ def test_white_patch_uses_channel_maxima():
         white_patch,
         tuple(float(maxima.mean()) / float(value) for value in maxima),
     )
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("gray-world", "1, 14.25, 1.06"),
+        ("white-patch", "1, 51, 1"),
+    ],
+)
+def test_gains_and_scale_logs_computed_white_balance(caplog, mode, expected):
+    image = np.array(
+        [
+            [[10, 5, 5], [10, 5, 5]],
+            [[255, 5, 5], [10, 5, 255]],
+        ],
+        dtype=np.uint8,
+    )
+
+    def frames():
+        yield 0, image
+
+    with caplog.at_level(logging.INFO, logger="planetcropser.adjust"):
+        gains, _ = _gains_and_scale(frames, 100, False, mode, 80)
+
+    assert [
+        record.message
+        for record in caplog.records
+        if record.name == "planetcropser.adjust"
+    ] == [
+        f"White balance {mode} gains (R,G,B): {expected} "
+        f"(reuse: --white-balance {expected.replace(', ', ',')})"
+    ]
 
 
 def test_create_gif_from_video(tmp_path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -10,7 +11,10 @@ import numpy as np
 
 from .detection import BAYER_IDS
 
+logger = logging.getLogger(__name__)
+
 WHITE_BALANCE_MODES = frozenset({"none", "gray-world", "white-patch"})
+_COMPUTED_WHITE_BALANCE_MODES = frozenset({"gray-world", "white-patch"})
 MAX_WHITE_BALANCE_GAIN = 65535.0
 
 _BAYER_CHANNELS = {
@@ -202,13 +206,38 @@ def compute_raw_adjustment(
         raise ValueError("No frames are available")
     if color_id == 0:
         mode = "none"
-    return _gains_and_scale(
+    adjustment = _gains_and_scale(
         mode,
         stretch_percent,
         sums,
         maxima,
         counts,
         max_value,
+    )
+    log_computed_white_balance(mode, adjustment.gains)
+    return adjustment
+
+
+def log_computed_white_balance(
+    mode: str | tuple[float, float, float],
+    gains: tuple[float, float, float],
+) -> None:
+    """Report computed channel gains as normalized, display-only multipliers."""
+    if mode not in _COMPUTED_WHITE_BALANCE_MODES:
+        return
+    minimum = min(gains)
+    if minimum <= 0.0:
+        return
+    normalized = tuple(
+        f"{gain / minimum:.2f}".rstrip("0").rstrip(".") for gain in gains
+    )
+    if all(value == "1" for value in normalized):
+        return
+    logger.info(
+        "White balance %s gains (R,G,B): %s (reuse: --white-balance %s)",
+        mode,
+        ", ".join(normalized),
+        ",".join(normalized),
     )
 
 

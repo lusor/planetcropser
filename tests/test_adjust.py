@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import pytest
 
@@ -6,6 +8,7 @@ from planetcropser.adjust import (
     RawAdjustment,
     apply_raw_adjustment,
     compute_raw_adjustment,
+    log_computed_white_balance,
     normalize_white_balance,
     resolve_adjustment,
     white_balance_mode,
@@ -120,6 +123,83 @@ def test_compute_raw_adjustment_gray_world_uses_global_channel_means():
     assert adjustment.gains == pytest.approx((7 / 6, 7 / 12, 7 / 3))
     rendered = apply_raw_adjustment(frame, 100, adjustment, 255.0)
     assert rendered[0, 0].tolist() == [255, 255, 255]
+
+
+@pytest.mark.parametrize("mode", ["gray-world", "white-patch"])
+def test_compute_raw_adjustment_logs_normalized_computed_gains(caplog, mode):
+    frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    frame[0, 0] = (100, 200, 50)
+
+    with caplog.at_level(logging.INFO, logger="planetcropser.adjust"):
+        adjustment = compute_raw_adjustment(
+            [frame], 100, mode, 100.0, 255.0
+        )
+
+    assert adjustment.gains == pytest.approx((7 / 6, 7 / 12, 7 / 3))
+    assert [
+        record.message
+        for record in caplog.records
+        if record.name == "planetcropser.adjust"
+    ] == [
+        f"White balance {mode} gains (R,G,B): 2, 1, 4 "
+        "(reuse: --white-balance 2,1,4)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("color_id", "mode"),
+    [
+        (100, "none"),
+        (100, (1.0, 2.0, 3.0)),
+        (0, "gray-world"),
+    ],
+)
+def test_no_gain_log_when_white_balance_is_not_computed(caplog, color_id, mode):
+    frame = (
+        np.full((2, 2), 100, dtype=np.uint8)
+        if color_id == 0
+        else np.full((2, 2, 3), (100, 200, 50), dtype=np.uint8)
+    )
+
+    with caplog.at_level(logging.INFO, logger="planetcropser.adjust"):
+        compute_raw_adjustment([frame], color_id, mode, 100.0, 255.0)
+
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "planetcropser.adjust"
+    ]
+
+
+def test_no_gain_log_when_computed_gains_are_identity(caplog):
+    frame = np.full((2, 2, 3), (50, 50, 50), dtype=np.uint8)
+
+    with caplog.at_level(logging.INFO, logger="planetcropser.adjust"):
+        adjustment = compute_raw_adjustment(
+            [frame], 100, "gray-world", 100.0, 255.0
+        )
+
+    assert adjustment.gains == pytest.approx((1.0, 1.0, 1.0))
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "planetcropser.adjust"
+    ]
+
+
+def test_logged_gains_are_normalized_and_rounded_without_affecting_values(caplog):
+    with caplog.at_level(logging.INFO, logger="planetcropser.adjust"):
+        log_computed_white_balance("white-patch", (1.234, 0.823, 2.0))
+        log_computed_white_balance("white-patch", (1.001, 1.0, 1.004))
+
+    assert [
+        record.message
+        for record in caplog.records
+        if record.name == "planetcropser.adjust"
+    ] == [
+        "White balance white-patch gains (R,G,B): 1.5, 1, 2.43 "
+        "(reuse: --white-balance 1.5,1,2.43)"
+    ]
 
 
 def test_apply_raw_adjustment_bayer_uses_raw_channel_gains():

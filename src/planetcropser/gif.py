@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from .adjust import (
+    log_computed_white_balance,
     normalize_white_balance,
     validate_stretch_percent,
     white_balance_mode as _resolve_white_balance_mode,
@@ -137,6 +138,7 @@ def _gains_and_scale(
     if global_max <= 0:
         raise ValueError("Selected frames contain no brightness")
     scale = (stretch_percent / 100.0 * 255.0) / global_max
+    log_computed_white_balance(white_balance, gains)
     return gains, scale
 
 
