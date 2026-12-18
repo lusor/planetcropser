@@ -202,17 +202,26 @@ def test_logged_gains_are_normalized_and_rounded_without_affecting_values(caplog
     ]
 
 
-def test_apply_raw_adjustment_bayer_uses_raw_channel_gains():
+@pytest.mark.parametrize(
+    ("color_id", "expected"),
+    [
+        (8, [[40, 40], [40, 80]]),
+        (11, [[20, 40], [40, 160]]),
+    ],
+)
+def test_apply_raw_adjustment_bayer_uses_raw_channel_gains(
+    color_id, expected
+):
     raw = np.array([[20, 40], [40, 80]], dtype=np.uint8)
 
     rendered = apply_raw_adjustment(
         raw,
-        8,
+        color_id,
         RawAdjustment((2.0, 1.0, 1.0), 1.0),
         255.0,
     )
 
-    assert rendered.tolist() == [[20, 40], [40, 160]]
+    assert rendered.tolist() == expected
 
 
 def test_apply_raw_adjustment_preserves_16_bit_byte_order():

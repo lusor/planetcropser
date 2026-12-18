@@ -9,21 +9,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .detection import BAYER_IDS
+from .detection import BAYER_CHANNELS, BAYER_IDS
 
 logger = logging.getLogger(__name__)
 
 WHITE_BALANCE_MODES = frozenset({"none", "gray-world", "white-patch"})
 _COMPUTED_WHITE_BALANCE_MODES = frozenset({"gray-world", "white-patch"})
 MAX_WHITE_BALANCE_GAIN = 65535.0
-
-_BAYER_CHANNELS = {
-    8: ((2, 1), (1, 0)),
-    9: ((1, 2), (0, 1)),
-    10: ((1, 0), (2, 1)),
-    11: ((0, 1), (1, 2)),
-}
-
 
 @dataclass(frozen=True)
 class RawAdjustment:
@@ -111,7 +103,7 @@ def resolve_adjustment(
 
 
 def _channel_indices(color_id: int, shape: tuple[int, int]) -> np.ndarray:
-    pattern = _BAYER_CHANNELS[color_id]
+    pattern = BAYER_CHANNELS[color_id]
     indices = np.empty(shape, dtype=np.uint8)
     for row in range(2):
         for column in range(2):

@@ -484,7 +484,16 @@ def test_ser_stretch_preserves_16_bit_depth_and_full_range(
     assert int(frames[0, 1, 1]) == 32768
 
 
-def test_ser_bayer_white_balance_applies_raw_gains(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("color_id", "expected"),
+    [
+        (8, [[128, 128], [128, 255]]),
+        (11, [[32, 64], [64, 255]]),
+    ],
+)
+def test_ser_bayer_white_balance_applies_raw_gains(
+    tmp_path, monkeypatch, color_id, expected
+):
     source = tmp_path / "input.ser"
     output = tmp_path / "output.ser"
     frame = np.zeros((4, 4), dtype=np.uint8)
@@ -492,7 +501,7 @@ def test_ser_bayer_white_balance_applies_raw_gains(tmp_path, monkeypatch):
     frame[0, 1] = 40
     frame[1, 0] = 40
     frame[1, 1] = 80
-    _write_ser(source, [frame], 4, 4, color_id=8)
+    _write_ser(source, [frame], 4, 4, color_id=color_id)
     monkeypatch.setattr(
         detection,
         "detect_blackpoint_disk",
@@ -508,8 +517,8 @@ def test_ser_bayer_white_balance_applies_raw_gains(tmp_path, monkeypatch):
     )
 
     header, frames = _read_ser_frames(output)
-    assert header.color_id == 8
-    assert frames[0].tolist() == [[32, 64], [64, 255]]
+    assert header.color_id == color_id
+    assert frames[0].tolist() == expected
 
 
 def test_ser_stretch_stats_ignore_pixels_outside_the_crop(

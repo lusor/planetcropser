@@ -16,12 +16,23 @@ from .ser import SerHeader, decode_frame
 
 logger = logging.getLogger(__name__)
 
-BAYER_IDS = (8, 9, 10, 11)
+# Raw 2x2 layouts keyed by SER color ID; entries are R, G, B channel indices.
+BAYER_CHANNELS = {
+    8: ((0, 1), (1, 2)),  # RGGB
+    9: ((1, 2), (0, 1)),  # GBRG
+    10: ((1, 0), (2, 1)),  # GRBG
+    11: ((2, 1), (1, 0)),  # BGGR
+}
+BAYER_IDS = tuple(BAYER_CHANNELS)
+_BAYER_CODES_BY_LAYOUT = {
+    ((0, 1), (1, 2)): cv2.COLOR_BayerBG2BGR,
+    ((1, 2), (0, 1)): cv2.COLOR_BayerGB2BGR,
+    ((1, 0), (2, 1)): cv2.COLOR_BayerGR2BGR,
+    ((2, 1), (1, 0)): cv2.COLOR_BayerRG2BGR,
+}
 BAYER_CODES = {
-    8: cv2.COLOR_BayerBG2BGR,
-    9: cv2.COLOR_BayerGB2BGR,
-    10: cv2.COLOR_BayerGR2BGR,
-    11: cv2.COLOR_BayerRG2BGR,
+    color_id: _BAYER_CODES_BY_LAYOUT[layout]
+    for color_id, layout in BAYER_CHANNELS.items()
 }
 _ECLIPSE_RADIUS_CHANGE_PERCENT = 3.0
 _ECLIPSE_COARSE_ANGLES = 24
